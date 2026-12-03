@@ -35,6 +35,12 @@
   padding: 3px 0;
   min-height: 30px;
 }
+.graph .node .field[data-type='Vector2']:not(.compact-field) {
+  grid-template-columns: minmax(44px, 0.55fr) minmax(0, 1.6fr) auto;
+}
+.graph .node .field[data-type='Vector2'] .field-controls > input[type='number'] {
+  padding-inline: 4px;
+}
 .graph .node .field[data-type] > label {
   grid-column: 1;
   grid-row: 1;
