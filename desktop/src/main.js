@@ -6593,7 +6593,7 @@ function expandedNodeBody(n, result) {
 }
 function nodeHTML(n, result) {
   const body = n.collapsed
-    ? `<div class="node-body compact-body">${compactFields(n)}${referenceControls(n, result, true)}${nodeActions(n)}</div>`
+    ? `<div class="node-body compact-body">${compactFields(n)}${referenceControls(n, result, true)}</div><div hidden>${nodeActions(n)}</div>`
     : expandedNodeBody(n, result);
   return `<section class="node ${n.bypassed ? 'bypassed' : ''} ${selection.has(n.id) ? 'selected' : ''} ${n.collapsed ? 'collapsed' : ''}" data-id="${n.id}" style="left:${n.position[0]}px;top:${n.position[1]}px;width:${n.width || 264}px">${renderNodeGroups.has(n.id) ? `<div class="node-group-label" data-node-group-id="${renderNodeGroups.get(n.id).id}" title="${esc(renderNodeGroups.get(n.id).name)}">Group · ${esc(renderNodeGroups.get(n.id).name)}</div>` : ''}${nodeHeader(n)}${body}<div class="node-resize" title="Drag to resize node" aria-hidden="true"></div></section>`;
 }
