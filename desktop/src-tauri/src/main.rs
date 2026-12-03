@@ -92,7 +92,11 @@ fn save_document(
     else {
         return Ok(false);
     };
-    storage.write_bytes(&path, contents.as_bytes())?;
+    if kind == "svg" {
+        write_export(&storage, &path, contents.as_bytes(), "svg")?;
+    } else {
+        storage.write_bytes(&path, contents.as_bytes())?;
+    }
     Ok(true)
 }
 
@@ -114,8 +118,87 @@ fn save_png(
     else {
         return Ok(false);
     };
-    storage.write_bytes(&path, &bytes)?;
+    write_export(&storage, &path, &bytes, "png")?;
     Ok(true)
+}
+
+fn write_export(
+    storage: &RunStorage,
+    path: &std::path::Path,
+    bytes: &[u8],
+    extension: &str,
+) -> Result<(), String> {
+    let matches = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(extension));
+    if !matches {
+        return Err(format!(
+            "Choose a file name ending in .{extension} for this export"
+        ));
+    }
+    storage.write_bytes(path, bytes)
+}
+
+#[cfg(test)]
+mod export_suffix_tests {
+    use super::*;
+
+    fn png_bytes() -> Vec<u8> {
+        vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]
+    }
+
+    #[test]
+    fn svg_export_rejects_json_path_and_preserves_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("existing.json");
+        std::fs::write(&target, b"keep me").unwrap();
+        let storage = RunStorage::default();
+        let result = write_export(&storage, &target, b"<svg/>", "svg");
+        assert_eq!(
+            result,
+            Err("Choose a file name ending in .svg for this export".into())
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+    }
+
+    #[test]
+    fn svg_export_rejects_png_path_and_preserves_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("art.PNG");
+        std::fs::write(&target, b"keep me").unwrap();
+        let storage = RunStorage::default();
+        assert!(write_export(&storage, &target, b"<svg/>", "svg").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+    }
+
+    #[test]
+    fn png_export_rejects_missing_and_mismatched_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = RunStorage::default();
+        let bytes = png_bytes();
+        for name in ["noext", "pic.svg", "pic.json"] {
+            let target = dir.path().join(name);
+            std::fs::write(&target, b"keep me").unwrap();
+            assert!(write_export(&storage, &target, &bytes, "png").is_err());
+            assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
+        }
+    }
+
+    #[test]
+    fn uppercase_matching_suffix_overwrites_normally() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = RunStorage::default();
+        let svg = dir.path().join("OUT.SVG");
+        write_export(&storage, &svg, b"<svg>one</svg>", "svg").unwrap();
+        write_export(&storage, &svg, b"<svg>two</svg>", "svg").unwrap();
+        assert_eq!(std::fs::read(&svg).unwrap(), b"<svg>two</svg>");
+        let png = dir.path().join("OUT.PNG");
+        std::fs::write(&png, b"old png").unwrap();
+        let bytes = png_bytes();
+        write_export(&storage, &png, &bytes, "png").unwrap();
+        assert_eq!(std::fs::read(&png).unwrap(), bytes);
+    }
 }
 
 // Run before Builder::run: Tauri otherwise prepares its ordinary data directory
