@@ -266,3 +266,22 @@ test('CLI selected Composition resolves a scalar reference into an inactive peer
   }
   assert.notEqual(outputs[0], outputs[1]);
 });
+
+test('CLI rejects null or array font/image asset registries before writing output', async (t) => {
+  const dir = await temp(t);
+  const base = JSON.parse(await read('two-compositions.json'));
+  for (const registry of ['fontAssets', 'imageAssets']) {
+    for (const [index, value] of [null, []].entries()) {
+      const project = structuredClone(base);
+      project[registry] = value;
+      const input = path.join(dir, `${registry}-${index}.json`);
+      const output = path.join(dir, `${registry}-${index}.svg`);
+      await fs.writeFile(input, JSON.stringify(project));
+      await rejects(
+        ['--composition', 'composition-a', input, output],
+        registry === 'fontAssets' ? /Invalid font assets/i : /Invalid image assets/i,
+      );
+      assert.equal(await exists(output), false);
+    }
+  }
+});

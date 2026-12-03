@@ -1,5 +1,6 @@
 import { bindProjectDocumentContext, cloneDocument, deserialize, validate } from '../src/core.js';
-import { MAX_PROJECT_BYTES } from '../src/fonts.js';
+import { MAX_PROJECT_BYTES, validateFontAssets } from '../src/fonts.js';
+import { validateImageAssets } from '../src/images.js';
 import { deserializeCompositionProject } from '../src/composition-project-model.js';
 import { compositionDocumentFromProject } from '../src/composition-session-owner.js';
 
@@ -14,6 +15,9 @@ export function deserializeExportDocument(text, compositionId) {
   }
   if (!project.compositions.some((composition) => composition.id === compositionId))
     throw Error(`Unknown Composition ID: ${compositionId}`);
+
+  validateFontAssets(project.fontAssets);
+  validateImageAssets(project.imageAssets);
 
   let selected;
   for (const composition of project.compositions) {
