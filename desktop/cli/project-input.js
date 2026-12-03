@@ -1,9 +1,7 @@
-import { bindProjectDocumentContext, deserialize, validate } from '../src/core.js';
+import { bindProjectDocumentContext, cloneDocument, deserialize, validate } from '../src/core.js';
 import { MAX_PROJECT_BYTES } from '../src/fonts.js';
-import {
-  activeCompositionDocument,
-  deserializeCompositionProject,
-} from '../src/composition-project-model.js';
+import { deserializeCompositionProject } from '../src/composition-project-model.js';
+import { compositionDocumentFromProject } from '../src/composition-session-owner.js';
 
 export function deserializeExportDocument(text, compositionId) {
   if (text.length > MAX_PROJECT_BYTES || Buffer.byteLength(text, 'utf8') > MAX_PROJECT_BYTES)
@@ -19,11 +17,12 @@ export function deserializeExportDocument(text, compositionId) {
 
   let selected;
   for (const composition of project.compositions) {
-    // Match the production owner's all-Composition core validation, and keep the
-    // detached projection bound to the shared project before peer references resolve.
+    // Validate every Composition through the same detached projection the owner
+    // uses, bound before peer references resolve. cloneDocument shares frozen
+    // registry asset identities across projections instead of copying them per ID.
     const document = validate(
       bindProjectDocumentContext(
-        activeCompositionDocument(project, composition.id),
+        compositionDocumentFromProject(project, composition.id, cloneDocument),
         project,
         composition.id,
       ),
