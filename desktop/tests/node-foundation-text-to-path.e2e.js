@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -50,6 +51,7 @@ try {
     before = await page.evaluate(() => JSON.stringify(window.nect.document));
   assert.equal(beforeResult.characterOccurrences[0].source, text.id);
   assert.equal(beforeResult.characterOccurrences[0].reason, null);
+  await openGraphControl(card.locator(`[data-bypass="${outline.id}"]`));
   await card.locator(`[data-bypass="${outline.id}"]`).click();
   const bypassed = await page.evaluate(() => JSON.stringify(window.nect.document));
   assert.notEqual(bypassed, before);

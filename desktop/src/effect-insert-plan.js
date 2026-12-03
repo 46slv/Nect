@@ -1,4 +1,4 @@
-import { ARTWORK_TYPES } from './artwork-creation.js';
+import { ARTWORK_GRAPH_COLUMN, ARTWORK_GRAPH_ORIGIN, ARTWORK_TYPES } from './artwork-creation.js';
 import { resolveArtworkMoveTarget } from './artwork-move-target.js';
 import {
   hasExternalArtworkMoveConsumer,
@@ -9,12 +9,22 @@ import {
 
 // Entry identity is independent of both the visible name and the node type.
 export const TRANSFORM_EFFECT_ID = 'builtin.transform.v1';
+export const REPEATER_EFFECT_ID = 'builtin.geometry-repeater.v1';
+export const ARTWORK_EFFECTS = Object.freeze({
+  [TRANSFORM_EFFECT_ID]: 'Transform',
+  [REPEATER_EFFECT_ID]: 'Geometry Repeater',
+});
 
 const unsupported = (code, reason) => ({ supported: false, code, reason });
 
-// Read-only planning for the first Effects entry. A caller must capture and
-// recheck its Session/project envelope and this exact edge before committing.
 export function planTransformEffect(doc, layerId, options = {}) {
+  return planArtworkEffect(doc, layerId, TRANSFORM_EFFECT_ID, options);
+}
+
+// The caller rechecks its Session/project envelope and this exact edge before committing.
+export function planArtworkEffect(doc, layerId, effectId, options = {}) {
+  if (!Object.hasOwn(ARTWORK_EFFECTS, effectId))
+    return unsupported('unknown-effect', 'Unknown effect');
   const move = resolveArtworkMoveTarget(doc, layerId, options);
   if (!move.supported) return move;
   const route = move.target.route,
@@ -28,7 +38,7 @@ export function planTransformEffect(doc, layerId, options = {}) {
     move.target.nodeId !== route[0].nodeId ||
     move.target.outputNodeId !== layer.output
   )
-    return unsupported('unsupported-route', 'Apply Transform to a simple filled artwork.');
+    return unsupported('unsupported-route', 'Select a simple filled artwork.');
   if (layer.nodes.length >= 2000)
     return unsupported('node-limit', 'This artwork already has the maximum number of nodes.');
 
@@ -72,7 +82,7 @@ export function planTransformEffect(doc, layerId, options = {}) {
   return {
     supported: true,
     target: {
-      effectId: TRANSFORM_EFFECT_ID,
+      effectId,
       layerId,
       outputNodeId: output.id,
       consumerNodeId: fill.id,
@@ -85,14 +95,40 @@ export function planTransformEffect(doc, layerId, options = {}) {
 
 // Reserve a whole graph column rather than estimating card heights. Text and
 // other expanded cards can be taller than their unmeasured model representation.
-export function transformEffectPosition(layer, sourceId) {
-  const source = layer.nodes.find((item) => item.id === sourceId);
+export function placeArtworkEffect(layer, target) {
+  const source = layer.nodes.find((item) => item.id === target.producerNodeId);
   if (!source) throw Error('The artwork path source is unavailable');
   const width = 264,
     gap = 24,
     boxes = layer.nodes
       .map((item) => ({ x: item.position[0], width: item.width ?? width }))
       .sort((a, b) => a.x - b.x);
+  if (target.effectId === REPEATER_EFFECT_ID) {
+    const consumer = layer.nodes.find((item) => item.id === target.consumerNodeId),
+      output = layer.nodes.find((item) => item.id === target.outputNodeId),
+      [startX, startY] = ARTWORK_GRAPH_ORIGIN;
+    // Only expand the original creation layout. Existing manual placement and
+    // node sizing on any other layout remain part of the authored document.
+    const stock =
+      layer.nodes.length === 3 &&
+      [source, consumer, output].every(
+        (item, index) =>
+          (item.width ?? width) === width &&
+          item.position[0] === startX + index * ARTWORK_GRAPH_COLUMN &&
+          item.position[1] === startY,
+      );
+    if (stock) {
+      consumer.position = [consumer.position[0] + ARTWORK_GRAPH_COLUMN, startY];
+      output.position = [output.position[0] + ARTWORK_GRAPH_COLUMN, startY];
+      return [startX + ARTWORK_GRAPH_COLUMN, startY];
+    }
+    const between = source.position[0] + (source.width ?? width) + gap;
+    if (
+      between + width + gap <= consumer.position[0] &&
+      boxes.every((box) => between + width + gap <= box.x || between >= box.x + box.width + gap)
+    )
+      return [between, source.position[1]];
+  }
   let x = 40;
   for (const box of boxes) {
     if (x + width + gap <= box.x) break;
@@ -104,6 +140,10 @@ export function transformEffectPosition(layer, sourceId) {
 }
 
 export function sameTransformEffectTarget(a, b) {
+  return a?.effectId === TRANSFORM_EFFECT_ID && sameArtworkEffectTarget(a, b);
+}
+
+export function sameArtworkEffectTarget(a, b) {
   const keys = [
     'effectId',
     'layerId',
@@ -117,7 +157,7 @@ export function sameTransformEffectTarget(a, b) {
     !!a &&
     !!b &&
     keys.every((key) => Object.hasOwn(a, key) && Object.hasOwn(b, key) && a[key] === b[key]) &&
-    a.effectId === TRANSFORM_EFFECT_ID &&
+    Object.hasOwn(ARTWORK_EFFECTS, a.effectId) &&
     a.inputKey === 'path' &&
     a.producerPort === null
   );

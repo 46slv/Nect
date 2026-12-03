@@ -5,12 +5,21 @@ import {
 } from './color-slots.js';
 import { cloneDocument, deserialize, validate } from './core.js';
 import {
+  assertNoLegacyHandleDocumentPromotion,
+  assertNoLegacyArtworkDocumentPromotion,
+  assertNoLegacyCompositionPropertyDocumentPromotion,
+  assertNoLegacyQualifiedColorDocumentPromotion,
+  assertNoLegacyComponentCompositionDocumentPromotion,
+} from './composition-project-model.js';
+import {
   CURVE_POINT_REFERENCE_SCHEMA_VERSION,
   CURVE_HANDLE_REFERENCE_SCHEMA_VERSION,
   ARTWORK_REFERENCE_SCHEMA_VERSION,
   COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION,
   QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
   COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+  BOOLEAN_EXPRESSION_SCHEMA_VERSION,
+  nodesHaveBooleanExpressions,
   nodesHaveComponentCompositionReferenceSyntax,
   nodesHaveQualifiedColorReferenceSyntax,
   nodesHaveCompositionPropertyReferenceSyntax,
@@ -57,6 +66,32 @@ export function prepareCompositionImport(current, sourceText, compositionId, opt
   };
   visit(compositionId);
   const selectedLayers = [...needed].map((id) => layers.get(id));
+  const sourceHasBooleanExpressions = selectedLayers.some((layer) =>
+    nodesHaveBooleanExpressions(layer.nodes),
+  );
+  const booleanExpressionVersion =
+    source.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION && sourceHasBooleanExpressions
+      ? BOOLEAN_EXPRESSION_SCHEMA_VERSION
+      : 0;
+  if (
+    (source.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      current.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      sourceHasBooleanExpressions) ||
+    (current.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      booleanExpressionVersion &&
+      (current.layers.some((layer) => nodesHaveBooleanExpressions(layer.nodes)) ||
+        (current.nodePresets || []).some((preset) =>
+          nodesHaveBooleanExpressions(preset.nodes || []),
+        )))
+  )
+    throw Error('Legacy Boolean expressions cannot be promoted safely');
+  if (booleanExpressionVersion) {
+    assertNoLegacyHandleDocumentPromotion(current);
+    assertNoLegacyArtworkDocumentPromotion(current);
+    assertNoLegacyCompositionPropertyDocumentPromotion(current);
+    assertNoLegacyQualifiedColorDocumentPromotion(current);
+    assertNoLegacyComponentCompositionDocumentPromotion(current);
+  }
   if (selectedLayers.some((layer) => nodesHaveComponentCompositionReferenceSyntax(layer.nodes))) {
     if (source.schemaVersion >= COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION)
       throw Error('Import of Component Composition references is not supported');
@@ -146,6 +181,7 @@ export function prepareCompositionImport(current, sourceText, compositionId, opt
     result.schemaVersion,
     colorImportSchemaVersion(sourceForColors, colors),
     referenceVersion,
+    booleanExpressionVersion,
   );
   if (colors.colorSlots !== undefined) result.colorSlots = colors.colorSlots;
   if (colors.keyColorRecipe) result.keyColorRecipe = colors.keyColorRecipe;

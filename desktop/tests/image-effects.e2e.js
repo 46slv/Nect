@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateBoundaryCommand } from './helpers/boundary-controls.js';
 import assert from 'node:assert/strict';
@@ -129,6 +130,7 @@ try {
   await send('connect', { sourceId: key, nodeId: mask, key: 'path' });
   await send('connect', { sourceId: shape.id, nodeId: mask, key: 'mask' });
   await inspect(mask);
+  await openGraphControl(page.locator(`.graph [data-preview="${mask}"]`));
   await page.locator(`.graph [data-preview="${mask}"]`).click();
   assert.equal(
     await page.evaluate(

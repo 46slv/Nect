@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -253,6 +254,7 @@ try {
   await load(demo);
   const oldId = JSON.parse(demo).layers[0].id;
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${oldId}"]`));
   await page.locator(`[data-layer-lock="${oldId}"]`).click();
   await ensureWorkspacePanel(page, 'layers');
   await page.locator(`[data-visible="${oldId}"]`).click();

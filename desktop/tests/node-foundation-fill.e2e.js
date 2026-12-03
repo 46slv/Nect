@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -77,6 +78,7 @@ try {
   await page.locator('[data-action="redo"]').click();
   assert.equal(await saved(), rewired);
   assert.deepEqual((await scene()).paintProvenance, { stroke: 'stroke', fill: 'second' });
+  await openGraphControl(card.locator(`[data-bypass="${fill.id}"]`));
   await card.locator(`[data-bypass="${fill.id}"]`).click();
   const bypassed = await scene();
   assert.equal(bypassed.value.fill, undefined);
@@ -153,6 +155,7 @@ try {
   assert.equal(await saved(), recolored);
   assert.deepEqual(await remapState(), activeRemap);
   await page.locator('[data-action="undo"]').click();
+  await openGraphControl(fillCard.locator('[data-bypass="fill"]'));
   await fillCard.locator('[data-bypass="fill"]').click();
   const bypassedRemap = await saved(),
     suspended = await remapState();

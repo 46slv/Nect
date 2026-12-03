@@ -128,6 +128,61 @@ export function expression(source, resolveReference, referencesOnly = false, bas
   return result;
 }
 
+// Boolean expressions are deliberately separate from numeric expressions; no coercion.
+export function booleanExpression(source, resolveReference, baseValue = false) {
+  if (source.length > 4096) throw Error('Expression exceeds 4096 characters');
+  const tokens =
+    source.match(
+      /ref\s*\(\s*"[a-zA-Z0-9:_-]+"\s*,\s*"[a-zA-Z0-9:_.-]+"\s*\)|true|false|value|&&|\|\||!|[()]/g,
+    ) || [];
+  if (tokens.join('').replace(/\s/g, '') !== source.replace(/\s/g, ''))
+    throw Error('Unsupported Boolean expression syntax');
+  let i = 0;
+  function atom() {
+    const token = tokens[i++];
+    if (token === '!') return !atom();
+    if (token === '(') {
+      const result = or();
+      if (tokens[i++] !== ')') throw Error('Missing closing parenthesis');
+      return result;
+    }
+    if (token === 'true') return true;
+    if (token === 'false') return false;
+    if (token === 'value') {
+      if (typeof baseValue !== 'boolean') throw Error('Expected Boolean base');
+      return baseValue;
+    }
+    if (token?.startsWith('ref')) {
+      const result = expression(token, (ref) => resolveReference(ref, 'Boolean'), true);
+      if (typeof result !== 'boolean')
+        throw Error('Boolean reference requires a Boolean parameter');
+      return result;
+    }
+    throw Error('Expected Boolean expression');
+  }
+  function and() {
+    let result = atom();
+    while (tokens[i] === '&&') {
+      i++;
+      const right = atom();
+      result = result && right;
+    }
+    return result;
+  }
+  function or() {
+    let result = and();
+    while (tokens[i] === '||') {
+      i++;
+      const right = and();
+      result = result || right;
+    }
+    return result;
+  }
+  const result = or();
+  if (i !== tokens.length) throw Error('Unsupported Boolean expression syntax');
+  return result;
+}
+
 // The project wrapper is a pure codec, so it validates the new reserved syntax
 // without importing the full rendering/Session module. Old unrelated text is
 // never sent through this parser by the wrapper.

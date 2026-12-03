@@ -101,7 +101,7 @@ export async function verifyNodeBodySelection(page) {
     await inspector('Body A');
     await target.click();
     await inspector('Body B');
-    assert.match(await page.locator('.hint > span:last-child').innerText(), /Body B/);
+    assert.match(await page.locator('.canvas-selection-hint').innerText(), /Body B/);
     assert.deepEqual(await selected(), [b.id]);
     assert.equal(await original.evaluate((el) => el.isConnected), true);
     if (kind === 'input') {
@@ -286,7 +286,7 @@ export async function verifyNodeBodySelection(page) {
     assert.equal(await input.inputValue(), '未確定 draft');
     assert.deepEqual(await state(), before);
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    assert.match(await page.locator('.hint > span:last-child').innerText(), /Body B/);
+    assert.match(await page.locator('.canvas-selection-hint').innerText(), /Body B/);
     evidence.syntheticComposition = true;
     evidence.physicalOSIME = 'NOT_RUN';
   }

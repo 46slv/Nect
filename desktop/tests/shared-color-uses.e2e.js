@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -296,6 +297,7 @@ try {
   await page.evaluate((value) => window.nect.load(JSON.stringify(value)), project);
   await remapNode.getByRole('button', { name: 'Browse all points', exact: true }).click();
   await remapNode.locator('[data-batch-point]').first().check();
+  await openGraphControl(remapNode.locator(`[data-delete="${remap.id}"]`));
   await remapNode.locator(`[data-delete="${remap.id}"]`).click();
   await remapNode.waitFor({ state: 'detached' });
   const afterDelete = await snapshot();

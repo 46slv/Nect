@@ -139,7 +139,7 @@ export function stageArtworkDuplicate(doc, layerId, { fonts = {}, imageAssets } 
   if (!eligibility.supported) throw Error(eligibility.reason);
   const source = doc.layers.find((layer) => layer.id === layerId),
     index = doc.layers.indexOf(source) + 1,
-    layer = copyArtwork(source, occupiedArtworkIds(doc));
+    layer = copyArtwork(source, occupiedArtworkIds(doc), doc.schemaVersion);
   const candidate = candidateDocument(doc);
   // Validation may normalize legacy records. Keep it on a separate clone so the
   // committed copy retains every authored parameter and graph layout exactly.
@@ -166,7 +166,7 @@ function occupiedArtworkIds(doc) {
   return occupied;
 }
 
-function copyArtwork(source, occupied) {
+function copyArtwork(source, occupied, schemaVersion) {
   const layer = structuredClone(source),
     ids = new Map();
   function fresh(old, prefix) {
@@ -211,7 +211,7 @@ function copyArtwork(source, occupied) {
     for (const child of Object.values(value)) remapSources(child);
   }
   remapSources(layer);
-  remapExpressionReferences(source.nodes, layer.nodes);
+  remapExpressionReferences(source.nodes, layer.nodes, schemaVersion);
   return layer;
 }
 
@@ -267,7 +267,7 @@ export function stageArtworkDuplicates(doc, layerIds, options) {
     copies = [];
   doc.layers.forEach((source, index) => {
     if (!selected.has(source.id)) return;
-    const layer = copyArtwork(source, occupied);
+    const layer = copyArtwork(source, occupied, doc.schemaVersion);
     copies.push({
       sourceLayerId: source.id,
       layer,
@@ -684,7 +684,7 @@ export function duplicateLayerGeneric(
       group.id = fresh();
       group.nodeIds = source.nodeGroups[index].nodeIds.map((id) => nodeIds.get(id) || id);
     });
-  remapExpressionReferences(source.nodes, layer.nodes);
+  remapExpressionReferences(source.nodes, layer.nodes, snapshotSchemaVersion);
   const attachments = source.nodes
     .map((node, index) => ({ node, index }))
     .filter(

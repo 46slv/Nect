@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -458,6 +459,7 @@ try {
   await page.waitForFunction(() => window.heldAxisMessages.length > 0);
   const beforeDelete = await page.evaluate(() => window.nect.projectSnapshot());
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-delete-layer="${other.id}"]`));
   await page.locator(`[data-delete-layer="${other.id}"]`).click();
   assert.match(
     await page.locator('.status .message').innerText(),

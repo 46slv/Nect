@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { revealBoundary } from './helpers/boundary-controls.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 // Actual UI captures plus a bounded regression for the explicit joystick occlusion escape.
@@ -338,12 +339,13 @@ try {
     await card().locator('.node-head strong').focus();
     await checkGraphToolbar(viewport.width);
     assert.equal(await page.locator('.inspector-body > h3').innerText(), repeat.name);
-    assert.equal(await card().locator('.node-actions button').count(), 3);
+    assert.equal(await card().locator('.node-actions button').count(), 4);
     await capture(
       `node-top-${viewport.width}`,
       'Select expanded Geometry Repeater in Node Graph; focus title',
       'Unmodified scene; node settings top',
     );
+    await openGraphControl(card().locator('[data-duplicate]'));
     await card().locator('[data-duplicate]').scrollIntoViewIfNeeded();
     await capture(
       `node-actions-${viewport.width}`,

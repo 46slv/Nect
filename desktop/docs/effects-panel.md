@@ -1,17 +1,21 @@
-# Effects panel — first Transform route
+# Effects panel
 
-The fixed Effects drawer provides search and Apply for a selected artwork. Its first
-entry inserts one identity Transform before the solid Fill of a single visible,
-unlocked Circle, Ellipse, Rectangle, Polygon, Star, or unattached Text artwork
-whose output is `Path → Fill → Output`. Other routes, shared consumers, locked
-inputs and the node limit are refused; the existing graph is not rewritten.
+The Effects drawer provides search and Apply for a single visible, unlocked
+Circle, Ellipse, Rectangle, Polygon, Star, or unattached Text artwork whose
+output is `Path → Fill → Output`. Search for Transform or Geometry Repeater.
+The panel identifies the two nodes between which it will insert the effect.
+Transform starts as an identity. Geometry Repeater starts with the node's default
+linear repeat. Other routes, shared consumers, locked inputs and the node limit
+are refused.
 
 The panel captures the selected artwork and Session/project identity at display
 time. Apply rechecks that state, and the Session replans the exact typed edge on a
-detached candidate before one History commit. The new card occupies an unused
-graph column; existing card positions, node and point IDs, paint, and unrelated
-connections remain intact. The result opens in the existing Inspector. Normal
-Save/Open stores ordinary nodes and connections.
+detached candidate before one History commit. In the original three-card layout,
+Geometry Repeater opens a column before Fill so the chain reads left to right.
+In manually arranged layouts the new card occupies an unused column and existing
+card positions are preserved. Node and point IDs, paint, and unrelated
+connections are retained. The result opens in the Inspector. Normal Save/Open
+stores ordinary nodes and connections.
 
 The selected effect can be added to or removed from Favorites with the star
 button. Favorites use the effect's stable entry ID and appear first in search

@@ -27,6 +27,12 @@ test('boundary disclosures retain real controls and keep hidden content inert', 
   const graphExtras = app.querySelector('#boundary-graph-extras');
   const canvasExtras = app.querySelector('#boundary-canvas-extras');
   assert.equal(graphExtras.hidden && graphExtras.inert, true);
+  assert.equal(app.querySelector('.graph-layer-name').textContent, 'Graph · Layer');
+  assert.equal(app.querySelector('.graph-layer-name').closest('[hidden]'), null);
+  assert.equal(
+    app.querySelector('.graph-layer-name').getAttribute('aria-label'),
+    'Node graph for Layer',
+  );
   assert.equal(canvasExtras.hidden && canvasExtras.inert, true);
   assert.equal(app.querySelector('[data-pen-finish]').closest('[hidden]'), null);
   graph.click();

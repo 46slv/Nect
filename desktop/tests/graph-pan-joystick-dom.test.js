@@ -51,7 +51,8 @@ function setup(t, canPan = () => true) {
     width: controller.layout.size,
     height: controller.layout.size,
   });
-  const fire = (target, type, x = 140, y = 140, extra = {}) => {
+  const center = () => 100 + controller.layout.size / 2;
+  const fire = (target, type, x = center(), y = center(), extra = {}) => {
     const e = new win.PointerEvent(type, {
       bubbles: true,
       cancelable: true,
@@ -112,8 +113,8 @@ test('pointer mouse/touch continuous motion, bounded knob and idle scheduling', 
     .querySelector('span')
     .style.transform.match(/-?\d+(?:\.\d+)?/g)
     .map(Number);
-  assert.ok(Math.hypot(...coords) <= 18 + 1e-8);
-  s.fire(s.doc, 'pointermove', 140, 140);
+  assert.ok(Math.hypot(...coords) <= s.controller.layout.size * 0.225 + 1e-8);
+  s.fire(s.doc, 'pointermove');
   assert.equal(s.frames.size, 0, 'returning to center cancels scheduled frame');
   s.fire(s.doc, 'pointerup');
   assert.equal(s.controller.active, false);
@@ -258,7 +259,7 @@ test('zero-area viewport stops, hides, then restores the control without an old 
   assert.equal(s.controller.active, false, 'a collapsed body cannot restart via a stale event');
   s.resize(400, 60);
   assert.equal(s.element.hidden, false);
-  assert.equal(s.controller.layout.size, 44);
+  assert.equal(s.controller.layout.size, 28);
   s.fire(s.element, 'pointerdown', 110, 110);
   assert.equal(s.controller.active, true);
   s.fire(s.doc, 'pointerup');
@@ -295,7 +296,7 @@ test('explicit hide stops pointer and key pan, releases capture and stays hidden
     assert.equal(s.element.hidden, true, 'show never overrides zero-area safety');
     s.resize(800, 300);
     assert.equal(s.element.hidden, false);
-    assert.deepEqual(s.controller.layout, { size: 80, right: 25, bottom: 25 });
+    assert.deepEqual(s.controller.layout, { size: 28 });
     s.element.focus();
     if (input === 'pointer') s.fire(s.element, 'pointerdown', 120, 120);
     else s.key('keydown', 'ArrowRight');

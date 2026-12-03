@@ -19,6 +19,8 @@ import {
   COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION,
   QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
   COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+  BOOLEAN_EXPRESSION_SCHEMA_VERSION,
+  allExpressionParameters,
   CURVE_HANDLE_REFERENCE_SCHEMA_VERSION,
   CURVE_POINT_COMPOSITION_SCHEMA_VERSION,
   CURVE_POINT_REFERENCE_SCHEMA_VERSION,
@@ -99,6 +101,17 @@ function documentFor(project, compositionId, cloneDocument) {
 function projectWithDocument(project, compositionId, document, adapters) {
   const { width, height, layers, editor, ...shared } = document;
   shared.schemaVersion = Math.max(project.schemaVersion, shared.schemaVersion);
+  if (
+    project.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+    shared.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+    [
+      ...project.compositions.flatMap((composition) =>
+        composition.layers.flatMap((layer) => layer.nodes),
+      ),
+      ...(project.nodePresets || []).flatMap((preset) => preset.nodes),
+    ].some((node) => allExpressionParameters(node).some((q) => q.type === 'Boolean'))
+  )
+    throw Error('Legacy Boolean expressions cannot be promoted safely');
   if (shared.schemaVersion >= COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION) {
     assertNoLegacyComponentCompositionReferencePromotion(project);
     assertNoLegacyComponentCompositionDocumentPromotion(document);

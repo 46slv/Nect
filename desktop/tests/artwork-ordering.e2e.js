@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import {
@@ -120,6 +121,7 @@ try {
       [0, 0, 255, 255],
       'actual canvas begins blue in triple overlap',
     );
+    await revealLayerAction(page, order(target.id));
     for (const direction of ['forward', 'backward']) {
       assert.equal(await order(target.id, direction).getAttribute('aria-disabled'), 'false');
       assert.equal(
@@ -198,6 +200,7 @@ try {
     assert.equal(await snapshot(), after);
     assert.deepEqual(await pixels(await exported()), svgPixels);
     assert.deepEqual(await canvasColor(), [0, 255, 0, 255]);
+    await revealLayerAction(page, order(target.id, 'backward'));
     await order(target.id, 'backward').focus();
     await order(target.id, 'backward').press('Space');
     assert.equal(await snapshot(), before);
@@ -215,14 +218,17 @@ try {
     const guideDoc = orderingDocument();
     guideDoc.layers[1].guide = true;
     await load(guideDoc);
+    await revealLayerAction(page, page.locator(`[data-layer-guide="${guideDoc.layers[1].id}"]`));
     const controls = await page
       .locator(`.layer[data-layer="${guideDoc.layers[1].id}"]`)
       .evaluate((row) => {
         const guide = row.querySelector('[data-layer-guide]').getBoundingClientRect(),
           lock = row.querySelector('[data-layer-lock]').getBoundingClientRect();
         return {
-          guideRight: guide.right,
-          lockLeft: lock.left,
+          distinct:
+            guide.width > 0 &&
+            lock.width > 0 &&
+            (guide.right <= lock.left || guide.bottom <= lock.top || lock.bottom <= guide.top),
           rowRight: row.getBoundingClientRect().right,
           guideTextFits:
             row.querySelector('[data-layer-guide]').scrollWidth <=
@@ -230,9 +236,7 @@ try {
         };
       });
     assert.ok(
-      controls.guideRight <= controls.lockLeft &&
-        controls.rowRight <= width &&
-        controls.guideTextFits,
+      controls.distinct && controls.rowRight <= width && controls.guideTextFits,
       'Guide label does not overlap lock control',
     );
   }
@@ -248,6 +252,7 @@ try {
   target.locked = false;
   locked.layers[2].locked = true;
   await load(locked);
+  await revealLayerAction(page, order(target.id));
   await order(target.id).click();
   assert.deepEqual(JSON.parse(await snapshot()).layers[1], locked.layers[2]);
   for (const kind of ['hidden', 'guide', 'empty', 'complex', 'gradient', 'large-curve', 'image']) {
@@ -264,6 +269,7 @@ try {
     await load(doc);
     const before = await snapshot(),
       index = doc.layers.indexOf(target);
+    await revealLayerAction(page, order(target.id));
     await order(target.id).click();
     assert.deepEqual(JSON.parse(await snapshot()).layers[index + 1], target, kind);
     await click('undo');
@@ -320,6 +326,7 @@ try {
   await load(busy);
   await select(id);
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, order(id));
   await page.locator(`[data-select-layer="${id}"]`).press('F2');
   const rename = page.locator('[data-rename-name]');
   await rename.fill('Uncommitted name');

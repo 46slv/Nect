@@ -4,7 +4,6 @@ import {
   joystickVector,
   joystickMotion,
   joystickLayout,
-  joystickOverviewLayout,
   JOYSTICK_SPEED,
 } from '../src/graph-pan-joystick.js';
 const near = (actual, expected) =>
@@ -42,35 +41,16 @@ test('elapsed-time motion is equal at 30, 60 and 144 Hz with bounded stalled fra
   near(joystickMotion([1, 1], 1000), [30, 30]);
   near(joystickMotion([1, 1], -10), [0, 0]);
 });
-test('joystick remains inside short/narrow viewport and clear of native scrollbars', () => {
+test('toolbar joystick has a compact target and follows the available graph', () => {
   for (const [width, height] of [
     [800, 300],
     [400, 80],
     [180, 60],
     [120, 40],
+    [0, 80],
+    [80, 12],
   ]) {
-    const { size, right, bottom } = joystickLayout(width, height, 17, 17);
-    assert.ok(size <= 80 && size <= Math.min(width, height) - 16);
-    assert.ok(right >= 25 && bottom >= 25);
-    assert.ok(size + right <= width + 17 - 8);
-    assert.ok(size + bottom <= height + 17 - 8);
+    const { size } = joystickLayout(width, height);
+    assert.equal(size, Math.min(28, width, height));
   }
-  assert.equal(joystickLayout(800, 300).size, 80);
-  assert.equal(joystickLayout(400, 60).size, 44);
-});
-
-test('Overview clears joystick including the exact compact-height boundary and borders', () => {
-  for (const width of [180, 272, 400, 800])
-    for (const height of [40, 60, 80, 214, 215, 216, 217, 224, 225, 226, 300]) {
-      const stick = joystickLayout(width, height, 17, 17);
-      const overview = joystickOverviewLayout(width, height, stick);
-      const stickLeft = width + 17 - stick.right - stick.size;
-      const stickTop = height + 17 - stick.bottom - stick.size;
-      const overviewRight = width + 17 - overview.right;
-      const overviewBottom = 8 + Math.max(0, overview.width - 2) / 2 + 2;
-      assert.ok(
-        overviewRight + 8 <= stickLeft || overviewBottom + 8 <= stickTop,
-        `${width}x${height} overlaps`,
-      );
-    }
 });

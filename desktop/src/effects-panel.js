@@ -112,10 +112,15 @@ export function createEffectsPanel({
 
     function updateState() {
       targetLabel.textContent = target?.label || '';
-      status.textContent =
-        reason || (!target ? 'Select artwork' : !visibleCount ? 'No matching effects' : '');
-      apply.disabled = !snapshot || !!reason || !selectedId || composing;
       const entry = entries.find((item) => item.id === selectedId);
+      status.textContent =
+        reason ||
+        (!target
+          ? 'Select artwork'
+          : !visibleCount
+            ? 'No matching effects'
+            : target.placement || '');
+      apply.disabled = !snapshot || !!reason || !selectedId || composing;
       const pinned = !!entry && favoriteIds.includes(entry.id);
       favorite.textContent = pinned ? '★' : '☆';
       favorite.setAttribute('aria-pressed', String(pinned));

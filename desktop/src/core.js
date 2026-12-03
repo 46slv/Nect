@@ -1,5 +1,5 @@
 import { expandedNodePositions } from './layout.js';
-import { expression, qualifiedReferencesForCodec } from './expression-parser.js';
+import { expression, booleanExpression, qualifiedReferencesForCodec } from './expression-parser.js';
 import {
   validateCompositionProject,
   assertNoLegacyCompositionPropertyReferencePromotion,
@@ -22,6 +22,7 @@ import {
   COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION,
   QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
   COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+  BOOLEAN_EXPRESSION_SCHEMA_VERSION,
   hasComponentCompositionReferenceSyntax,
   nodesHaveComponentCompositionReferenceSyntax,
   componentCompositionReferences,
@@ -176,9 +177,10 @@ import { moveArtworkLayer, moveArtworkLayerBefore } from './artwork-ordering.js'
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
 import { resolveArtworkMoveTarget } from './artwork-move-target.js';
 import {
-  planTransformEffect,
-  sameTransformEffectTarget,
-  transformEffectPosition,
+  ARTWORK_EFFECTS,
+  planArtworkEffect,
+  sameArtworkEffectTarget,
+  placeArtworkEffect,
   TRANSFORM_EFFECT_ID,
 } from './effect-insert-plan.js';
 import { alignArtworkSelection } from './artwork-alignment.js';
@@ -787,7 +789,7 @@ function parameterDependencies(entries, connected = null) {
           ...(ref.componentComposition ? { componentComposition: true } : {}),
           parameterKey: ref.key,
           component: ref.component,
-          ...(q.type === 'Color' ? { parameterType: ref.type } : {}),
+          ...(['Color', 'Boolean'].includes(q.type) ? { parameterType: ref.type } : {}),
         }))
       : [];
   });
@@ -1019,7 +1021,11 @@ function validateReference(n) {
 }
 // Duplicate a selected group as one operation. Internal node dependencies are
 // remapped; dependencies outside the group, including dangling IDs, stay intact.
-export function duplicateNodes(layer, ids, { append = true } = {}) {
+export function duplicateNodes(
+  layer,
+  ids,
+  { append = true, schemaVersion = BOOLEAN_EXPRESSION_SCHEMA_VERSION } = {},
+) {
   const wanted = new Set(ids),
     originals = layer.nodes.filter((n) => wanted.has(n.id));
   if (originals.length !== wanted.size || !originals.length)
@@ -1105,7 +1111,7 @@ export function duplicateNodes(layer, ids, { append = true } = {}) {
       copy.reference.nodeId = remap.get(copy.reference.nodeId);
     return copy;
   });
-  remapExpressionReferences(originals, copies);
+  remapExpressionReferences(originals, copies, schemaVersion);
   if (append) layer.nodes.push(...copies);
   return copies;
 }
@@ -1366,7 +1372,12 @@ export const operationOptions = {
 };
 export function activeParameters(n) {
   const entries = parameters(n);
-  if (n.type === 'Pucker & Bloat' && n.params.autoCenter.value && !n.params.autoCenter.source)
+  if (
+    n.type === 'Pucker & Bloat' &&
+    n.params.autoCenter.value &&
+    !n.params.autoCenter.source &&
+    !n.params.autoCenter.expression
+  )
     return entries.filter(([key]) => key !== 'center');
   if (
     isTransform(n) &&
@@ -1547,7 +1558,23 @@ function colorReference(source, resolveReference) {
     true,
   );
 }
-function parameterExpressionUses(q) {
+function parameterExpressionUses(q, schemaVersion) {
+  if (
+    q.type === 'Boolean' &&
+    (schemaVersion === undefined || schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION)
+  ) {
+    const refs = [];
+    try {
+      booleanExpression(q.expression, (ref) => {
+        refs.push({ ...ref, type: 'Boolean' });
+        return false;
+      });
+      return refs;
+    } catch (error) {
+      // Legacy Boolean fields could contain dormant numeric expressions.
+      return expressionReferences(q.expression).map((ref) => ({ ...ref, type: 'Scalar' }));
+    }
+  }
   if (q.type !== 'Color')
     return expressionReferences(q.expression).map((ref) => ({ ...ref, type: 'Scalar' }));
   const refs = [],
@@ -1621,7 +1648,7 @@ export function expressionReferencesForSchema(q, schemaVersion, { preserveOpaque
     return [];
   let refs;
   try {
-    refs = parameterExpressionUses(q);
+    refs = parameterExpressionUses(q, schemaVersion);
   } catch (error) {
     // The wrapper importer historically retained expressions that neither the
     // old nor the new parser can understand. Keep those bytes opaque.
@@ -1694,7 +1721,12 @@ function parameterBaseValue(layer, n, key, q) {
     ? { hex: layer.fill, alpha: 1 }
     : q.value;
 }
-function parameterExpression(q, resolveReference, baseValue = q.value) {
+function parameterExpression(q, resolveReference, baseValue = q.value, schemaVersion) {
+  if (q.type === 'Boolean') {
+    if (schemaVersion !== undefined && schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION)
+      return expression(q.expression, resolveReference, false, baseValue);
+    return booleanExpression(q.expression, resolveReference, baseValue);
+  }
   if (q.type === 'Color') {
     if (q.expression.length > 4096) throw Error('Expression exceeds 4096 characters');
     const source = q.expression.trim();
@@ -1905,6 +1937,11 @@ function referenceParameter(layer, ref, type = 'Scalar', index = null) {
   const q = Object.hasOwn(target.params, ref.key)
     ? target.params[ref.key]
     : transformParameter(target, ref.key);
+  if (type === 'Boolean') {
+    if (!q || q.type !== 'Boolean' || ref.component !== undefined)
+      throw Error('Expression reference requires a Boolean parameter');
+    return target;
+  }
   if (type === 'Color') {
     if (!q || q.type !== 'Color' || ref.component !== undefined)
       throw Error('Expression reference requires a Color parameter');
@@ -2002,23 +2039,27 @@ export function expressionReferenceTargets(layer, nodeId, type = 'Scalar') {
             )
           : []),
       ].flatMap(([key, q, point, pointOrdinal]) =>
-        (type === 'Color'
-          ? q.type === 'Color'
+        (type === 'Boolean'
+          ? q.type === 'Boolean'
             ? [undefined]
             : []
-          : q.type === 'Scalar'
-            ? [undefined]
-            : q.type === 'Vector2'
-              ? point && point !== 'position'
-                ? ['x', 'y', 'length']
-                : ['x', 'y']
+          : type === 'Color'
+            ? q.type === 'Color'
+              ? [undefined]
               : []
+            : q.type === 'Scalar'
+              ? [undefined]
+              : q.type === 'Vector2'
+                ? point && point !== 'position'
+                  ? ['x', 'y', 'length']
+                  : ['x', 'y']
+                : []
         ).map((component) => ({
           nodeId: n.id,
           name: n.name,
           key,
           component,
-          type: type === 'Color' ? 'Color' : 'Scalar',
+          type: type === 'Boolean' ? 'Boolean' : type === 'Color' ? 'Color' : 'Scalar',
           ...(point ? { pointOrdinal } : {}),
           label: point
             ? `${n.name} · Point ${pointOrdinal} · ${point === 'position' ? '' : point === 'handleA' ? 'Incoming · ' : 'Outgoing · '}${component === 'length' ? 'Length' : component.toUpperCase()}`
@@ -2066,6 +2107,7 @@ export function expressionReferenceTargetsForDocument(
       layerId: layer.id,
       layerName: layer.name,
     }));
+  if (type === 'Boolean') return local;
   return local.concat(
     doc.layers
       .filter((item) => item.id !== layerId)
@@ -2133,6 +2175,7 @@ export function expressionReferenceTargetsForProject(
     ?.nodes.find((item) => item.id === nodeId);
   const destination =
     targetKey === undefined ? null : targetNode && parameter(targetNode, targetKey);
+  if (type === 'Boolean') return local;
   if (
     (type === 'Color' && destination && destination.type !== 'Color') ||
     (destination && !['Scalar', 'Vector2', 'Color'].includes(destination.type))
@@ -2343,7 +2386,16 @@ export function evaluate(
       const n = byId.get(id),
         expressions = (key !== id ? [['position', n.params.position]] : evaluatedParameters(n))
           .filter(([, q]) => q.expression && !q.source)
-          .map(([input, q]) => [input, expressionReferences(q.expression)]),
+          // Keep the original serialized reference shape for existing expression
+          // types: adding type metadata would change retained Remap identities.
+          .map(([input, q]) => [
+            input,
+            q.type === 'Boolean' &&
+            (documentContext?.schemaVersion === undefined ||
+              documentContext.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION)
+              ? parameterExpressionUses(q)
+              : expressionReferences(q.expression),
+          ]),
         deps = (key !== id ? [['position', n.params.position]] : evaluatedParameters(n)).filter(
           ([, q]) => q.source,
         ),
@@ -2517,6 +2569,7 @@ export function evaluate(
                 q,
                 resolveExpressionReference,
                 parameterBaseValue(layer, n, key, q),
+                documentContext?.schemaVersion,
               )
             : n.type === 'Fill' && key === 'color' && q.value === null
               ? { hex: layer.fill, alpha: 1 }
@@ -3302,7 +3355,7 @@ function assertArtworkReferenceTransition(
         continue;
       }
       const q = candidateGraph.parameter(n, vertex.key);
-      if (!q || !['Scalar', 'Vector2', 'Color'].includes(q.type)) continue;
+      if (!q || !['Scalar', 'Vector2', 'Color', 'Boolean'].includes(q.type)) continue;
       let value,
         resolved = false;
       check(
@@ -3881,10 +3934,17 @@ export function validate(doc) {
     text(q.expression);
     if (
       type !== 'Color' &&
+      type !== 'Boolean' &&
       usesBaseValue(q.expression) &&
       (doc.schemaVersion < 26 || !['Scalar', 'Vector2', 'Color'].includes(type))
     )
       throw Error('Authored value expressions require numeric parameters and schemaVersion 26');
+    if (
+      type === 'Boolean' &&
+      q.expression &&
+      doc.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION
+    )
+      booleanExpression(q.expression, () => false);
     if (type === 'Color' && q.expression) {
       const required = colorExpressionSchemaVersion(q.expression);
       if (doc.schemaVersion < required)
@@ -3933,7 +3993,8 @@ export function validate(doc) {
       doc.schemaVersion !== ARTWORK_REFERENCE_SCHEMA_VERSION &&
       doc.schemaVersion !== COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION &&
       doc.schemaVersion !== QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION &&
-      doc.schemaVersion !== COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION)
+      doc.schemaVersion !== COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION &&
+      doc.schemaVersion !== BOOLEAN_EXPRESSION_SCHEMA_VERSION)
   )
     throw Error('Unsupported project version');
   const colorSlots = validateColorSlots(doc);
@@ -6818,39 +6879,44 @@ export class CommandSession {
   }
   #commandCandidate(type, payload, before, deferVariable = false, preparedFonts = null) {
     if (type === 'apply-effect') {
-      if (payload.effectId !== TRANSFORM_EFFECT_ID) throw Error('Unknown effect');
+      const effectId = payload.effectId;
       const options = {
         fonts: resolveFonts(before, this.#fonts()),
         imageAssets: before.imageAssets,
       };
-      const plan = planTransformEffect(before, payload.layerId, options);
+      const plan = planArtworkEffect(before, payload.layerId, effectId, options);
       if (!plan.supported) throw Error(plan.reason);
-      if (!sameTransformEffectTarget(plan.target, payload.expectedTarget))
+      if (!sameArtworkEffectTarget(plan.target, payload.expectedTarget))
         throw Error('STALE_REVISION: artwork target changed');
 
       const candidate = cloneDocument(before),
         layer = candidate.layers.find((item) => item.id === plan.target.layerId),
-        position = transformEffectPosition(layer, plan.target.producerNodeId),
-        transform = node('Transform', ...position);
-      layer.nodes.push(transform);
-      connect(layer, plan.target.producerNodeId, transform.id, 'path');
-      connect(layer, transform.id, plan.target.consumerNodeId, plan.target.inputKey);
+        position = placeArtworkEffect(layer, plan.target),
+        effect = node(ARTWORK_EFFECTS[effectId], ...position);
+      layer.nodes.push(effect);
+      connect(layer, plan.target.producerNodeId, effect.id, 'path');
+      connect(layer, effect.id, plan.target.consumerNodeId, plan.target.inputKey);
       validate(candidate);
+      if (effectId !== TRANSFORM_EFFECT_ID) {
+        const result = evaluate(layer, options.fonts, options.imageAssets, candidate);
+        if (result.error) throw Error(result.error);
+        return { candidate, result: { effectId, nodeId: effect.id } };
+      }
       const after = resolveArtworkMoveTarget(candidate, payload.layerId, options),
         route = after.target?.route;
       if (
         !after.supported ||
         after.target.kind !== 'terminal-transform-offset' ||
-        after.target.nodeId !== transform.id ||
+        after.target.nodeId !== effect.id ||
         after.target.outputNodeId !== plan.target.outputNodeId ||
         route?.length !== 4 ||
         route[0].nodeId !== plan.target.producerNodeId ||
-        route[1].nodeId !== transform.id ||
+        route[1].nodeId !== effect.id ||
         route[2].nodeId !== plan.target.consumerNodeId ||
         route[3].nodeId !== plan.target.outputNodeId
       )
         throw Error('The effect could not be applied to this artwork');
-      return { candidate, result: { effectId: TRANSFORM_EFFECT_ID, nodeId: transform.id } };
+      return { candidate, result: { effectId, nodeId: effect.id } };
     }
     if (
       [
@@ -8055,7 +8121,7 @@ export class CommandSession {
       const copies = duplicateNodes(
         { nodes: preset.nodes },
         preset.nodes.map((n) => n.id),
-        { append: false },
+        { append: false, schemaVersion: candidate.schemaVersion },
       );
       copies.forEach((n, i) => {
         n.position = preset.nodes[i].position.map((v, axis) => v + offset[axis]);
@@ -8193,7 +8259,7 @@ export class CommandSession {
         copies = duplicateNodes(
           source,
           source.nodes.map((n) => n.id),
-          { append: false },
+          { append: false, schemaVersion: clipboard.schemaVersion },
         ),
         offset = payload.offset ?? [
           30 * (clipboard.pasteCount + 1),
@@ -8223,6 +8289,26 @@ export class CommandSession {
           assertNoLegacyArtworkDocumentPromotion(before);
           if (binding) assertNoLegacyArtworkReferencePromotion(binding.project);
         }
+      }
+      if (
+        clipboard.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+        clipboard.nodes.some((node) =>
+          allExpressionParameters(node).some((q) => q.type === 'Boolean'),
+        )
+      ) {
+        if (
+          before.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+          before.layers.some((layer) =>
+            layer.nodes.some((node) =>
+              allExpressionParameters(node).some((q) => q.type === 'Boolean'),
+            ),
+          )
+        )
+          throw Error('Legacy Boolean expressions cannot be promoted safely');
+        transferredSchemaVersion = Math.max(
+          transferredSchemaVersion,
+          BOOLEAN_EXPRESSION_SCHEMA_VERSION,
+        );
       }
       if (transferredSchemaVersion >= QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION)
         assertNoLegacyQualifiedColorDocumentPromotion(candidate);
@@ -8264,7 +8350,9 @@ export class CommandSession {
         nodesHaveCompositionPropertyReferenceSyntax(originals)
       )
         throw Error('Duplicating nodes with Composition property references is not supported');
-      const copies = duplicateNodes(target, payload.nodeIds);
+      const copies = duplicateNodes(target, payload.nodeIds, {
+        schemaVersion: candidate.schemaVersion,
+      });
       if (payload.offset !== undefined)
         copies.forEach((copy, index) => {
           copy.position = originals[index].position.map((v, axis) => v + payload.offset[axis]);
@@ -8853,11 +8941,26 @@ export class CommandSession {
         if (q.locked) throw Error('Parameter is locked');
         if (type === 'set-parameter-expression') {
           if (
-            !['Scalar', 'Vector2', 'Color'].includes(q.type) ||
+            !['Scalar', 'Vector2', 'Color', 'Boolean'].includes(q.type) ||
             typeof payload.expression !== 'string'
           )
             throw Error('Expected a Scalar, Vector2 or Color expression');
+          if (
+            q.type === 'Boolean' &&
+            payload.expression &&
+            candidate.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION
+          ) {
+            if (
+              [
+                ...before.layers.flatMap((item) => item.nodes),
+                ...(before.nodePresets || []).flatMap((preset) => preset.nodes),
+              ].some((n) => allExpressionParameters(n).some((p) => p.type === 'Boolean'))
+            )
+              throw Error('Legacy Boolean expressions cannot be promoted safely');
+            candidate.schemaVersion = BOOLEAN_EXPRESSION_SCHEMA_VERSION;
+          }
           q.expression = payload.expression;
+          if (q.type === 'Boolean' && q.expression) booleanExpression(q.expression, () => false);
           if (q.expression)
             for (const ref of parameterExpressionUses(q)) {
               if (ref.componentComposition) {
@@ -8916,7 +9019,10 @@ export class CommandSession {
             assertValue(q.type, value);
           }
         } else {
-          if (type === 'set-parameter-base' && !['Scalar', 'Vector2', 'Color'].includes(q.type))
+          if (
+            type === 'set-parameter-base' &&
+            !['Scalar', 'Vector2', 'Color', 'Boolean'].includes(q.type)
+          )
             throw Error('Authored base editing requires a Scalar, Vector2 or Color parameter');
           if (q.colorSlotId !== undefined)
             throw Error('Unbind the shared Color before editing its fallback');

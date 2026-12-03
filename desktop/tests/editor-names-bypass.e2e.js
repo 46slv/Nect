@@ -1,3 +1,5 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateBoundaryCommand } from './helpers/boundary-controls.js';
 import { chromium } from 'playwright-core';
@@ -280,6 +282,7 @@ try {
   assert.equal(await svg(), hiddenSVG);
   // Hidden + locked is still selectable and visibility is a view/output choice.
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator('[data-layer-lock="names-layer"]'));
   await page.locator('[data-layer-lock="names-layer"]').click();
   await visibility().click();
   assert.equal(await svg(), visibleSVG);
@@ -290,12 +293,16 @@ try {
     true,
   );
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator('[data-layer-lock="names-layer"]'));
   await page.locator('[data-layer-lock="names-layer"]').click();
   await page.evaluate((json) => window.nect.load(json), beforeHide);
   // Preserve every node, input and setting through bypass, Undo/Redo, JSON and cold CLI export.
+  // Actions are inside the expanded card; this fixture starts with collapsed nodes.
+  await page.locator('[data-collapse="names-effect"]').click();
   const effectBefore = await get('names-effect'),
     normal = await svg(),
     bypass = () => page.locator('.node[data-id="names-effect"] [data-bypass]');
+  await openGraphControl(bypass());
   await bypass().click();
   assert.equal((await get('names-effect')).bypassed, true);
   assert.equal(await bypass().getAttribute('aria-pressed'), 'true');
@@ -310,6 +317,7 @@ try {
   assert.equal(await svg(), normal);
   await redo();
   assert.equal(await saved(), bypassed);
+  await openGraphControl(bypass());
   await bypass().click();
   assert.equal(await svg(), normal);
   assert.deepEqual((await get('names-effect')).params, effectBefore.params);

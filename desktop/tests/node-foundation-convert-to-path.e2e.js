@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -40,6 +41,7 @@ try {
     plain = await result();
   assert.ok(plain.contours.length > 0);
   assert.equal(await bypass.isDisabled(), false);
+  await openGraphControl(bypass);
   await bypass.click();
   const bypassed = await saved();
   assert.notEqual(bypassed, before);
@@ -50,6 +52,7 @@ try {
   assert.equal(await saved(), bypassed);
   await page.locator('[data-action="undo"]').click();
 
+  await openGraphControl(input);
   await input.selectOption(paint.id);
   const painted = await saved(),
     converted = await result();

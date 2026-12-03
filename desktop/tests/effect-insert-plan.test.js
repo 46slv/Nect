@@ -5,6 +5,7 @@ import { blankDocument, blankLayer, connect, node } from '../src/core.js';
 import { parseFont } from '../src/fonts.js';
 import { createCompositionSessionOwner } from '../src/composition-session-owner-core.js';
 import { migrateLegacyDocumentToCompositionProject } from '../src/composition-project-model.js';
+import { graphWirePath } from '../src/graph-wire-path.js';
 import {
   planTransformEffect,
   sameTransformEffectTarget,
@@ -23,6 +24,17 @@ function fixture(type = 'Rectangle') {
   connect(layer, fill.id, output.id, 'path');
   return { doc, layer, source, fill, output };
 }
+
+test('Repeater wire travels around cards on a reversed manual layout', () => {
+  const source = { left: 660, top: 50, right: 924, bottom: 160 };
+  const target = { left: 350, top: 50, right: 614, bottom: 130 };
+  const neighbor = { left: 40, top: 50, right: 304, bottom: 250 };
+  assert.equal(
+    graphWirePath([924, 65], [350, 100], [source, target, neighbor]),
+    'M924,65 H936 V38 H338 V100 H350',
+  );
+  assert.match(graphWirePath([614, 65], [660, 100], [target, source, neighbor]), /^M614,65 C/);
+});
 
 for (const type of ['Circle', 'Ellipse', 'Rectangle', 'Polygon', 'Star'])
   test(`Transform plan identifies the filled ${type} edge without mutation`, () => {

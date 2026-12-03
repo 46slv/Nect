@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 import { expressionTargetDisplay } from '../src/expression-target-display.js';
 import { expressionCompletions } from '../src/expression-completion.js';
 
+test('Star parameter labels match visible words and legacy keys without rewriting references', () => {
+  const star = { id: 'star-1', type: 'Star', name: 'Star' };
+  const display = expressionTargetDisplay(
+    { layers: [{ id: 'art', name: 'Art', nodes: [star] }] },
+    'art',
+  );
+  const expression = 'ref("star-1", "outerRadius")';
+  const target = {
+    nodeId: star.id,
+    layerId: 'art',
+    name: 'Star',
+    type: 'Scalar',
+    key: 'outerRadius',
+    label: 'Star · outerRadius',
+    expression,
+  };
+  const row = display.picker(target);
+  assert.equal(row.label, 'Star · Outer radius');
+  for (const query of ['outer radius', 'outerRadius']) {
+    assert.deepEqual(display.filter([row], query), [row]);
+    assert.equal(display.filter([row], query)[0].id, expression);
+  }
+  assert.equal(display.completion(target).expression, expression);
+});
+
 test('Artwork context distinguishes duplicate names without changing reference identity', () => {
   const document = {
     layers: [
