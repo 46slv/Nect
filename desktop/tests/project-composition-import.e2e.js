@@ -1,12 +1,14 @@
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { blankDocument } from '../src/core.js';
+import { blankDocument, connect, node } from '../src/core.js';
+import { BOOLEAN_EXPRESSION_SCHEMA_VERSION } from '../src/curve-point-reference.js';
 import {
   migrateLegacyDocumentToCompositionProject,
   serializeCompositionProject,
   validateCompositionProject,
 } from '../src/composition-project-model.js';
+import { activateCommand } from './command-menu-actions.js';
 
 const browser = await chromium.launch({
   executablePath:
@@ -24,7 +26,18 @@ const record = (name, pass, detail = '') => result.steps.push({ name, pass, deta
 try {
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173');
   await page.waitForSelector('.node');
-  const wide = migrateLegacyDocumentToCompositionProject(blankDocument()),
+  const authored = blankDocument();
+  const [artwork] = authored.layers;
+  const rectangle = node('Rectangle'),
+    closure = node('Set Closure'),
+    fill = node('Fill');
+  closure.params.closed.expression = 'false';
+  artwork.nodes.push(rectangle, closure, fill);
+  connect(artwork, rectangle.id, closure.id, 'path');
+  connect(artwork, closure.id, fill.id, 'path');
+  connect(artwork, fill.id, artwork.output, 'path');
+  authored.schemaVersion = BOOLEAN_EXPRESSION_SCHEMA_VERSION;
+  const wide = migrateLegacyDocumentToCompositionProject(authored),
     tall = migrateLegacyDocumentToCompositionProject(blankDocument());
   wide.name = 'Import source';
   wide.compositions[0].id = 'source-wide';
@@ -137,6 +150,14 @@ try {
       firstImported.every((composition) => composition.layers.length === 1) &&
       first.openDialogs === 0,
   );
+  assert.ok(initial.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION);
+  assert.equal(first.project.schemaVersion, BOOLEAN_EXPRESSION_SCHEMA_VERSION);
+  assert.equal(
+    firstImported[0].layers[0].nodes.find((n) => n.type === 'Set Closure').params.closed.expression,
+    'false',
+  );
+  const importedSvg = await page.evaluate(() => window.nect.export());
+  assert.match(importedSvg, /<path\b/);
 
   const beforeSecondImport = JSON.stringify(first.project);
   await openImportDialog();
@@ -187,12 +208,25 @@ try {
     JSON.stringify(redoHit),
   );
 
-  const saved = await page.evaluate(() => JSON.stringify(window.nect.projectSnapshot()));
-  await page.evaluate((text) => window.nect.load(text), saved);
+  const expectedSave = await page.evaluate(() => window.nect.projectSnapshot());
+  const downloading = page.waitForEvent('download');
+  await activateCommand(page, 'save-as');
+  const savedFile = 'test-results/boolean-composition-import.json';
+  await (await downloading).saveAs(savedFile);
+  await page.waitForFunction(() => !window.nect.fileState.saving && !window.nect.fileState.dirty);
+  await page.evaluate((empty) => window.nect.load(empty), JSON.stringify(blankDocument()));
+  const opening = page.waitForEvent('filechooser');
+  await activateCommand(page, 'open');
+  await page.getByRole('button', { name: 'Discard', exact: true }).click();
+  await (await opening).setFiles(savedFile);
+  await page.waitForFunction(() => window.nect.projectSnapshot().compositions.length === 5);
   record(
-    'project save/load model roundtrip',
-    (await page.evaluate(() => window.nect.projectSnapshot().compositions.length)) === 5,
+    'project file preserves the imported Boolean expression and both import batches',
+    JSON.stringify(await page.evaluate(() => window.nect.projectSnapshot())) ===
+      JSON.stringify(expectedSave),
   );
+  await page.getByRole('tab', { name: 'Wide source', exact: true }).first().click();
+  assert.equal(await page.evaluate(() => window.nect.export()), importedSvg);
   await page.evaluate((text) => window.nect.load(text), sourceText);
   record(
     'public load replaces the project',

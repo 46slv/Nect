@@ -1558,8 +1558,11 @@ function colorReference(source, resolveReference) {
     true,
   );
 }
-function parameterExpressionUses(q) {
-  if (q.type === 'Boolean') {
+function parameterExpressionUses(q, schemaVersion) {
+  if (
+    q.type === 'Boolean' &&
+    (schemaVersion === undefined || schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION)
+  ) {
     const refs = [];
     try {
       booleanExpression(q.expression, (ref) => {
@@ -1645,7 +1648,7 @@ export function expressionReferencesForSchema(q, schemaVersion, { preserveOpaque
     return [];
   let refs;
   try {
-    refs = parameterExpressionUses(q);
+    refs = parameterExpressionUses(q, schemaVersion);
   } catch (error) {
     // The wrapper importer historically retained expressions that neither the
     // old nor the new parser can understand. Keep those bytes opaque.

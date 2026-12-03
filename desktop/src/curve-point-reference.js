@@ -246,6 +246,10 @@ export function allExpressionParameters(node) {
   return result.filter((q) => q && typeof q.expression === 'string' && q.expression);
 }
 
+export function nodesHaveBooleanExpressions(nodes) {
+  return nodes.some((node) => allExpressionParameters(node).some((q) => q.type === 'Boolean'));
+}
+
 export function expressionParameters(node, { includeUnsupported = false } = {}) {
   const result = Object.values(node.params || {});
   for (const point of node.points || []) result.push(point.position, point.handleA, point.handleB);

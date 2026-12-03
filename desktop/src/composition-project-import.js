@@ -7,6 +7,9 @@ import {
   validateCompositionProject,
   serializeCompositionProject,
   assertNoLegacyArtworkReferencePromotion,
+  assertNoLegacyCompositionPropertyReferencePromotion,
+  assertNoLegacyQualifiedColorReferencePromotion,
+  assertNoLegacyComponentCompositionReferencePromotion,
   assertNoLegacyHandleReferencePromotion,
 } from './composition-project-model.js';
 import { MAX_PROJECT_BYTES, utf8ByteLength } from './fonts.js';
@@ -20,7 +23,7 @@ import {
   QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
   COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
   BOOLEAN_EXPRESSION_SCHEMA_VERSION,
-  allExpressionParameters,
+  nodesHaveBooleanExpressions,
   nodesHaveComponentCompositionReferenceSyntax,
   nodesHaveQualifiedColorReferenceSyntax,
   nodesHaveCompositionPropertyReferenceSyntax,
@@ -68,21 +71,31 @@ export function prepareProjectCompositionsImport(
     });
   const sourceLayers = sourceCompositions.flatMap((composition) => composition.layers);
   const destinationLayers = current.compositions.flatMap((composition) => composition.layers);
-  const hasLegacyBoolean = (layers) =>
-    layers.some((layer) =>
-      layer.nodes.some((node) =>
-        allExpressionParameters(node).some((q) => q.type === 'Boolean' && q.expression),
-      ),
-    );
+  const sourceHasBooleanExpressions = sourceLayers.some((layer) =>
+    nodesHaveBooleanExpressions(layer.nodes),
+  );
+  const booleanExpressionVersion =
+    sourceProject.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION && sourceHasBooleanExpressions
+      ? BOOLEAN_EXPRESSION_SCHEMA_VERSION
+      : 0;
   if (
     (sourceProject.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
       current.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
-      hasLegacyBoolean(sourceLayers)) ||
+      sourceHasBooleanExpressions) ||
     (current.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
-      sourceProject.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
-      hasLegacyBoolean(destinationLayers))
+      booleanExpressionVersion &&
+      (destinationLayers.some((layer) => nodesHaveBooleanExpressions(layer.nodes)) ||
+        (current.nodePresets || []).some((preset) =>
+          nodesHaveBooleanExpressions(preset.nodes || []),
+        )))
   )
     throw Error('Legacy Boolean expressions cannot be promoted safely');
+  if (booleanExpressionVersion) {
+    assertNoLegacyArtworkReferencePromotion(current);
+    assertNoLegacyCompositionPropertyReferencePromotion(current);
+    assertNoLegacyQualifiedColorReferencePromotion(current);
+    assertNoLegacyComponentCompositionReferencePromotion(current);
+  }
   const hasComponentSyntax = sourceLayers.some((layer) =>
     nodesHaveComponentCompositionReferenceSyntax(layer.nodes),
   );
@@ -254,6 +267,7 @@ export function prepareProjectCompositionsImport(
     current.schemaVersion,
     colorImportSchemaVersion(sourceForColors, colors),
     referenceVersion,
+    booleanExpressionVersion,
   );
   if (project.schemaVersion >= CURVE_HANDLE_REFERENCE_SCHEMA_VERSION)
     assertNoLegacyHandleReferencePromotion(current);
