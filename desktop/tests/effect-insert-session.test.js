@@ -10,7 +10,13 @@ import {
   serializeCompositionProject,
 } from '../src/composition-project-model.js';
 import { resolveArtworkMoveTarget } from '../src/artwork-move-target.js';
-import { planTransformEffect, TRANSFORM_EFFECT_ID } from '../src/effect-insert-plan.js';
+import { appendArtwork } from '../src/artwork-creation.js';
+import {
+  planArtworkEffect,
+  planTransformEffect,
+  REPEATER_EFFECT_ID,
+  TRANSFORM_EFFECT_ID,
+} from '../src/effect-insert-plan.js';
 
 function fixture(options = {}, sourceType = 'Rectangle') {
   const doc = blankDocument(),
@@ -58,6 +64,54 @@ function equalGeometry(a, b) {
     }
   }
 }
+
+test('Geometry Repeater inserts before Fill with one Undo and retains independent artwork', () => {
+  for (const arranged of [false, true]) {
+    const doc = blankDocument();
+    const star = appendArtwork(doc, 'Star', { at: [240, 200] });
+    const circle = appendArtwork(doc, 'Circle', { at: [500, 200] });
+    const layer = doc.layers.find(({ id }) => id === star.layerId);
+    const [source, fill, output] = layer.nodes;
+    if (arranged) fill.position = [200, 450];
+    const owner = createCompositionSessionOwner(migrateLegacyDocumentToCompositionProject(doc));
+    const send = (type, payload) => owner.dispatch({ ...owner.state, type, payload });
+    const plan = planArtworkEffect(owner.snapshot(), star.layerId, REPEATER_EFFECT_ID);
+    assert.equal(plan.supported, true, plan.reason);
+    const before = owner.projectSnapshot();
+    const result = send('apply-effect', {
+      layerId: star.layerId,
+      effectId: REPEATER_EFFECT_ID,
+      expectedTarget: plan.target,
+    });
+    const after = owner.snapshot();
+    const changed = after.layers.find(({ id }) => id === star.layerId);
+    const nodes = new Map(changed.nodes.map((item) => [item.id, item]));
+    const repeat = nodes.get(result.nodeId);
+    assert.equal(repeat.type, 'Geometry Repeater');
+    assert.equal(repeat.params.path.source, source.id);
+    assert.equal(nodes.get(fill.id).params.path.source, repeat.id);
+    assert.equal(nodes.get(output.id).params.path.source, fill.id);
+    assert.deepEqual(nodes.get(source.id), source);
+    if (arranged) {
+      assert.deepEqual(nodes.get(fill.id).position, fill.position);
+      assert.deepEqual(nodes.get(output.id).position, output.position);
+    } else {
+      const positions = [source.id, repeat.id, fill.id, output.id].map(
+        (id) => nodes.get(id).position[0],
+      );
+      assert.deepEqual(positions, [40, 350, 660, 970]);
+    }
+    assert.deepEqual(
+      after.layers.find(({ id }) => id === circle.layerId),
+      doc.layers.at(-1),
+    );
+    const artwork = evaluate(changed, {}, {}, after);
+    assert.equal(artwork.error, null);
+    assert.equal(artwork.path.contours.length, repeat.params.count.value);
+    send('undo');
+    assert.deepEqual(owner.projectSnapshot(), before);
+  }
+});
 
 test('Apply Transform preserves appearance and IDs, and is one undoable project edit', () => {
   const f = fixture(),

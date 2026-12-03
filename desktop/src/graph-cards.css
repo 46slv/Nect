@@ -1,0 +1,137 @@
+/* Compact node values without changing the graph's position or wire model. */
+.graph .node {
+  --body-inset: 9px;
+  background: #fdfefe;
+  border-color: #9cabb4;
+}
+.graph .node.selected {
+  border-color: #426d84;
+  box-shadow:
+    0 0 0 2px #426d84,
+    0 5px 14px #30495730;
+}
+.graph .node-head {
+  min-height: 38px;
+  padding: 7px 10px;
+  background: #e8eff2;
+  border-bottom-color: #c7d4db;
+}
+.graph .node.selected .node-head {
+  background: #d9e8ef;
+}
+.graph .node-head strong {
+  font-size: 13px;
+  color: #203c4b;
+}
+.graph .node .type-tag {
+  color: #506b78;
+}
+.graph .node-body {
+  padding: 6px var(--body-inset) 8px;
+}
+.graph .node .field[data-type]:not(.compact-field) {
+  grid-template-columns: minmax(52px, 0.8fr) minmax(70px, 1fr) auto;
+  gap: 3px 5px;
+  padding: 3px 0;
+  min-height: 30px;
+}
+.graph .node .field[data-type] > label {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.graph .node .field[data-type] > .field-controls {
+  grid-column: 2;
+  grid-row: 1;
+}
+.graph .node .field[data-type] > .field-tools {
+  grid-column: 3;
+  grid-row: 1;
+  gap: 1px;
+}
+.graph .node .field-tools button {
+  min-width: 20px;
+  padding: 3px 2px;
+}
+.graph .node .field-controls > input:not([type='checkbox']),
+.graph .node .field-controls > select {
+  min-width: 0;
+}
+.graph .node .field[data-type] > .source-name {
+  grid-column: 2 / -1;
+  grid-row: 2;
+}
+.graph .node .field:has(.authored-control) {
+  align-items: start;
+}
+.graph .node .field:has(.authored-control) > .field-controls {
+  grid-column: 2 / -1;
+}
+.graph .node .field:has(.authored-control) > .field-tools {
+  grid-column: 3;
+  grid-row: 2;
+}
+.graph .node .field:has(.authored-control) > .source-name {
+  grid-row: 3;
+}
+.graph .node .authored-control {
+  min-width: 0;
+}
+.graph .node .parameter-expression {
+  margin: 0;
+  padding: 2px 0;
+}
+.graph .node .parameter-result {
+  color: #35576b;
+}
+.graph .node .field-source-picker {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+}
+.graph .node .field-source-picker > summary {
+  font-size: 11px;
+  color: #35576b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph .node .field-source-picker select {
+  width: 100%;
+  min-width: 0;
+}
+.graph .node .node-actions-menu {
+  border: 0;
+  padding: 0 0 3px;
+  text-align: right;
+}
+.graph .node .node-actions-menu > summary {
+  display: inline-block;
+  font-size: 11px;
+  color: #4e6774;
+}
+.graph .node .node-actions-menu > summary::before {
+  content: '⋯ ';
+}
+.graph .node .node-actions {
+  justify-content: flex-end;
+  margin: 4px 0;
+}
+.graph .node .socket.input,
+.graph .node .socket.available-input {
+  background: #fdfefe;
+  border-color: #597988;
+}
+.graph .node .socket.output {
+  background: #597988;
+  border-color: #597988;
+}
+.graph .node .socket:focus-visible {
+  outline: 2px solid #22678a;
+  outline-offset: 3px;
+}
+.graph .node .field[data-type]:not(.compact-field) > .field-controls {
+  position: static;
+}

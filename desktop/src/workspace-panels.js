@@ -667,6 +667,9 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
         button.dataset.workspacePanel = entry.id;
         button.innerHTML = workspaceIcon(entry.id);
         button.title = entry.label;
+        button.dataset.panelLabel = entry.label
+          .replace(/^(Toggle |Focus )/, '')
+          .replace(/ panel$/, '');
         button.setAttribute('aria-label', entry.label);
         const panel = entry.coVisible && root.querySelector(entry.selector);
         if (panel) {

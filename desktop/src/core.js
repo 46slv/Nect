@@ -176,9 +176,10 @@ import { moveArtworkLayer, moveArtworkLayerBefore } from './artwork-ordering.js'
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
 import { resolveArtworkMoveTarget } from './artwork-move-target.js';
 import {
-  planTransformEffect,
-  sameTransformEffectTarget,
-  transformEffectPosition,
+  ARTWORK_EFFECTS,
+  planArtworkEffect,
+  sameArtworkEffectTarget,
+  placeArtworkEffect,
   TRANSFORM_EFFECT_ID,
 } from './effect-insert-plan.js';
 import { alignArtworkSelection } from './artwork-alignment.js';
@@ -6818,39 +6819,44 @@ export class CommandSession {
   }
   #commandCandidate(type, payload, before, deferVariable = false, preparedFonts = null) {
     if (type === 'apply-effect') {
-      if (payload.effectId !== TRANSFORM_EFFECT_ID) throw Error('Unknown effect');
+      const effectId = payload.effectId;
       const options = {
         fonts: resolveFonts(before, this.#fonts()),
         imageAssets: before.imageAssets,
       };
-      const plan = planTransformEffect(before, payload.layerId, options);
+      const plan = planArtworkEffect(before, payload.layerId, effectId, options);
       if (!plan.supported) throw Error(plan.reason);
-      if (!sameTransformEffectTarget(plan.target, payload.expectedTarget))
+      if (!sameArtworkEffectTarget(plan.target, payload.expectedTarget))
         throw Error('STALE_REVISION: artwork target changed');
 
       const candidate = cloneDocument(before),
         layer = candidate.layers.find((item) => item.id === plan.target.layerId),
-        position = transformEffectPosition(layer, plan.target.producerNodeId),
-        transform = node('Transform', ...position);
-      layer.nodes.push(transform);
-      connect(layer, plan.target.producerNodeId, transform.id, 'path');
-      connect(layer, transform.id, plan.target.consumerNodeId, plan.target.inputKey);
+        position = placeArtworkEffect(layer, plan.target),
+        effect = node(ARTWORK_EFFECTS[effectId], ...position);
+      layer.nodes.push(effect);
+      connect(layer, plan.target.producerNodeId, effect.id, 'path');
+      connect(layer, effect.id, plan.target.consumerNodeId, plan.target.inputKey);
       validate(candidate);
+      if (effectId !== TRANSFORM_EFFECT_ID) {
+        const result = evaluate(layer, options.fonts, options.imageAssets, candidate);
+        if (result.error) throw Error(result.error);
+        return { candidate, result: { effectId, nodeId: effect.id } };
+      }
       const after = resolveArtworkMoveTarget(candidate, payload.layerId, options),
         route = after.target?.route;
       if (
         !after.supported ||
         after.target.kind !== 'terminal-transform-offset' ||
-        after.target.nodeId !== transform.id ||
+        after.target.nodeId !== effect.id ||
         after.target.outputNodeId !== plan.target.outputNodeId ||
         route?.length !== 4 ||
         route[0].nodeId !== plan.target.producerNodeId ||
-        route[1].nodeId !== transform.id ||
+        route[1].nodeId !== effect.id ||
         route[2].nodeId !== plan.target.consumerNodeId ||
         route[3].nodeId !== plan.target.outputNodeId
       )
         throw Error('The effect could not be applied to this artwork');
-      return { candidate, result: { effectId: TRANSFORM_EFFECT_ID, nodeId: transform.id } };
+      return { candidate, result: { effectId, nodeId: effect.id } };
     }
     if (
       [

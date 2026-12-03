@@ -18,6 +18,9 @@ export const ARTWORK_TYPES = Object.freeze([
   'Text',
 ]);
 
+export const ARTWORK_GRAPH_ORIGIN = Object.freeze([40, 50]);
+export const ARTWORK_GRAPH_COLUMN = 310;
+
 /**
  * Append independent artwork, without replacing any existing graph output.
  * `at` is an explicit artboard-space center (shapes) or Position (Text).
@@ -36,7 +39,7 @@ export function appendArtwork(doc, type, { at, name = type, writingMode } = {}) 
   assertArtworkDocument(doc);
 
   const candidate = candidateDocument(doc),
-    generator = node(type, 40, 50),
+    generator = node(type, ...ARTWORK_GRAPH_ORIGIN),
     artwork = artworkLayer(generator, name);
   generator.params[type === 'Text' ? 'position' : 'center'].value = [...at];
   if (writingMode !== undefined) generator.writingMode = writingMode;
@@ -58,8 +61,9 @@ function assertArtworkDocument(doc) {
 }
 
 function artworkLayer(generator, name) {
-  const fill = node('Fill', 350, 50),
-    output = node('Output', 660, 50),
+  const [x, y] = ARTWORK_GRAPH_ORIGIN;
+  const fill = node('Fill', x + ARTWORK_GRAPH_COLUMN, y),
+    output = node('Output', x + 2 * ARTWORK_GRAPH_COLUMN, y),
     artwork = {
       id: uid('layer'),
       name,
@@ -79,7 +83,7 @@ export function createPenArtworkDraft(doc, at) {
   assertArtworkDocument(doc);
   if (!Array.isArray(at) || at.length !== 2 || !at.every(Number.isFinite))
     throw Error('Pen position must be an explicit finite artboard point');
-  const curve = node('Curve', 40, 50);
+  const curve = node('Curve', ...ARTWORK_GRAPH_ORIGIN);
   curve.points = [point(...at)];
   curve.params.closed.value = false;
   const artwork = artworkLayer(curve, 'Curve'),
