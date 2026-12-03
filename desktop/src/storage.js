@@ -16,8 +16,9 @@ export async function saveFile(contents, name, kind) {
     return invoke('save_png', {
       bytes: Array.from(new Uint8Array(await contents.arrayBuffer())),
       suggestedName: name,
-    });
-  if (desktop) return invoke('save_document', { contents, suggestedName: name, kind });
+    }).catch(nativeError);
+  if (desktop)
+    return invoke('save_document', { contents, suggestedName: name, kind }).catch(nativeError);
   const a = document.createElement('a'),
     url = URL.createObjectURL(
       new Blob([contents], {
