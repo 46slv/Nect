@@ -95,6 +95,12 @@ test('coincident rows are kept in authored data and tangency at zero length is v
   assert.throws(() => buildTangentPath([a, circle('inside', 4, 0, 5)], 'node'), {
     code: 'TANGENT_PATH_NO_TANGENT',
   });
+  assert.throws(() => buildTangentPath([a, touching], 'node'), {
+    code: 'TANGENT_PATH_DEGENERATE',
+  });
+  assert.throws(() => buildTangentPath([a, circle('opposite', 25, 0, 5, 'ccw')], 'node'), {
+    code: 'TANGENT_PATH_DEGENERATE',
+  });
   assert.throws(() => buildTangentPath([circle('bad', 0, 0, 0)], 'node'), /radius/i);
 });
 
@@ -193,4 +199,30 @@ test('an invalid arrangement stays editable and a circle gesture can cancel with
   assert.throws(() =>
     send(session, 'reorder-tangent-circles', { ...target, circleIds: ['foreign'] }),
   );
+});
+
+test('blurred Mask allows a diagnosed Tangent Path intermediate and its repair', () => {
+  const { session: source, layerId, nodeId } = sessionWithPath();
+  const document = source.snapshot();
+  document.schemaVersion = 35;
+  const layer = document.layers[0];
+  const mask = node('Mask');
+  const fill = layer.nodes.find((item) => item.type === 'Fill');
+  layer.nodes.push(mask);
+  connect(layer, fill.id, mask.id, 'path');
+  connect(layer, nodeId, mask.id, 'mask');
+  connect(layer, mask.id, layer.output, 'path');
+  const session = new CommandSession(document);
+  send(session, 'set-parameter', { layerId, nodeId: mask.id, key: 'feather', value: 6 });
+  const target = { layerId, nodeId };
+  const add = send(session, 'add-tangent-circle', target).circleId;
+  const center = tangentCircleKey(add, 'center');
+  send(session, 'set-parameter', { ...target, key: tangentCircleKey(add, 'radius'), value: 35 });
+  send(session, 'set-parameter', { ...target, key: center, value: [350, 250] });
+  const invalid = session.snapshot();
+  assert.equal(evaluate(invalid.layers[0], {}, {}, invalid).errorCode, 'TANGENT_PATH_NO_TANGENT');
+  assert.doesNotThrow(() => deserialize(serialize(invalid)));
+  send(session, 'set-parameter', { ...target, key: center, value: [650, 250] });
+  const valid = session.snapshot();
+  assert.equal(evaluate(valid.layers[0], {}, {}, valid).error, null);
 });

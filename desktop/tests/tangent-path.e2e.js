@@ -134,6 +134,25 @@ try {
   const result = await reopened.evaluate(() => window.nect.export());
   assert.match(result, /<path\b/);
   assert.doesNotMatch(result, /tangent-circle-outline|tangent-center-hit|tangent-contact/);
+  const beforePen = await node(reopened);
+  const handle = reopened.locator(
+    '[data-tangent-handle="center"][data-tangent-id="' + initial + '"]',
+  );
+  const penStart = await handle.evaluate((element) => {
+    const point = new DOMPoint(
+      Number(element.getAttribute('cx')),
+      Number(element.getAttribute('cy')),
+    ).matrixTransform(element.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await reopened.locator('[data-tool="pen"]').click();
+  await reopened.mouse.move(...penStart);
+  await reopened.mouse.down();
+  await reopened.mouse.move(penStart[0] + 10, penStart[1] + 8, { steps: 4 });
+  await reopened.mouse.up();
+  await reopened.locator('[data-pen-cancel]').waitFor({ state: 'visible', timeout: 5000 });
+  assert.deepEqual((await node(reopened)).params, beforePen.params);
+  await reopened.locator('[data-pen-cancel]').click();
   assert.deepEqual(errors, []);
   const receipt = {
     status: 'PASS',

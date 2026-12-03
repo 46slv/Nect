@@ -9226,7 +9226,7 @@ export class CommandSession {
           )
             evaluation.run(mask.id);
         } catch (error) {
-          if (!isMissingReferenceTarget(error)) throw error;
+          if (!isMissingReferenceTarget(error) && !isTangentPathUnavailable(error)) throw error;
         }
       }
     }

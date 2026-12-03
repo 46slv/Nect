@@ -8454,6 +8454,7 @@ function canvasOverlay(n, result) {
   }
   if (!n || !layerShown(current()) || n.bypassed) return '';
   if (n.type === 'Tangent Path') {
+    if (tool === 'pen') return '';
     const doc = displayDocument();
     return tangentCanvasOverlay(n, result, {
       selectedId: selectedTangentCircle(n),
@@ -16288,7 +16289,7 @@ app.addEventListener('pointerdown', (e) => {
   }
   if (!stage || wiring) return;
   const tangentHandle = e.target.closest('[data-tangent-handle]');
-  if (tangentHandle && e.button === 0) {
+  if (tool !== 'pen' && tangentHandle && e.button === 0) {
     e.preventDefault();
     beginTangentCircleDrag(e, tangentHandle, stage);
     return;

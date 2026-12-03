@@ -163,7 +163,7 @@ export function buildTangentPath(rows, nodeId) {
   if (!segments.length)
     throw new TangentPathGeometryError(
       'TANGENT_PATH_DEGENERATE',
-      'The selected circles produce no contour.',
+      'All tangents and arcs have zero length.',
     );
   const points = segments.map((segment, index) => ({
     id: contourId + ':' + segment.id,
