@@ -15483,22 +15483,13 @@ function fitGraph(selectedOnly = false) {
     })),
   );
   if (!bounds) return;
-  // Fit reserves a fixed screen-space band for the permanent boundary controls.
-  // Express it in graph units so zoom anchoring and overview share one origin.
-  const safeTop = Math.min(38, Math.max(0, viewport.clientHeight - 1));
-  const fit = fitScale(
-    bounds,
-    [viewport.clientWidth, viewport.clientHeight - safeTop],
-    32,
-    GRAPH_LIMITS,
-  );
+  const fit = fitScale(bounds, [viewport.clientWidth, viewport.clientHeight], 32, GRAPH_LIMITS);
   graphZoom = fit.scale;
-  graphFitInset = safeTop / graphZoom;
-  // Scroll space includes the 16px margin and this view-only inset.
+  graphFitInset = 0;
+  // Scroll space includes the graph's 16px margin.
   const scroll = [
     (bounds.x + bounds.width / 2 + 16) * graphZoom - viewport.clientWidth / 2,
-    (bounds.y + bounds.height / 2 + 16 + graphFitInset) * graphZoom -
-      (viewport.clientHeight + safeTop) / 2,
+    (bounds.y + bounds.height / 2 + 16) * graphZoom - viewport.clientHeight / 2,
   ];
   updateGraphBounds(scroll);
   viewport.scrollLeft = Math.max(0, scroll[0]);

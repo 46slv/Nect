@@ -5120,3 +5120,131 @@ input[data-color-scrub-step] {
   outline: 2px solid #366eae;
   outline-offset: 1px;
 }
+
+/* R1: paper, working surface, and raised controls share a quiet material scale. */
+:root {
+  --ui-font-weight-base: 400;
+  --surface-workspace: #dce4e9;
+  --surface-pane-solid: #f3f6f7;
+  --surface-pane: #f3f6f7;
+  --line: #cbd5db;
+  --muted: #53636d;
+}
+#app > header {
+  background: #f5f8f9;
+  box-shadow: 0 1px 5px #3049571c;
+  z-index: 4;
+}
+.canvas-wrap {
+  background: #dce4e9;
+}
+.artboard {
+  box-shadow:
+    0 2px 5px #354b5826,
+    0 12px 30px #354b581c;
+}
+.canvas-wrap > .tools {
+  top: 12px;
+  bottom: auto;
+  left: 5px;
+  width: 38px;
+  max-height: calc(100% - 24px);
+  padding: 5px 3px;
+  gap: 4px;
+  border: 1px solid #c2cfd6;
+  border-radius: 12px;
+  background: #f5f8f9;
+  box-shadow:
+    0 3px 9px #30495724,
+    inset 0 1px #fff;
+}
+.tools button {
+  flex: 0 0 33px;
+  border-radius: 8px;
+}
+.tools button.active {
+  background: #d7e4eb;
+  border-color: #8ca5b4;
+}
+.workspace-panel-bar > svg {
+  fill: var(--surface-pane);
+  stroke: #bdcbd3;
+  filter: drop-shadow(0 2px 3px #30495722);
+}
+.workspace-drawer::before {
+  background: var(--surface-pane);
+  box-shadow:
+    0 4px 14px #30495725,
+    inset 0 1px #fff;
+}
+.workspace-panel-bar button::before {
+  background: #f9fbfc;
+  border-color: #b2c3cc;
+  box-shadow: 0 1px 3px #30495720;
+}
+.splitter {
+  background: #c4d0d7;
+  box-shadow: inset 0 1px #eef3f5;
+}
+/* Give the graph commands their own strip, leaving every card heading visible. */
+.graph-panel > .graph-toolbar {
+  position: relative;
+  top: auto;
+  left: auto;
+  flex: 0 0 var(--boundary-toolbar-height);
+  width: 100%;
+  max-width: none;
+  padding: 1px 8px;
+  border-bottom: 1px solid #bdcbd3;
+  background: #edf3f5;
+  box-shadow: 0 2px 5px #3049571a;
+}
+.graph-panel > .graph-toolbar::before,
+.graph-panel > .graph-toolbar > .boundary-shoulder {
+  display: none;
+}
+.graph-toolbar #add-node {
+  min-width: 132px;
+  border-color: #a9bdc9;
+  background: #fff;
+  font-weight: 400;
+}
+.graph-scroll {
+  background-color: #dce5ea;
+  background-image: radial-gradient(#afc0ca 0.8px, transparent 0.8px);
+}
+.node {
+  border-color: #b8c8d0;
+  box-shadow:
+    0 2px 5px #30495720,
+    0 6px 15px #30495712;
+}
+.node-head {
+  background: #f5f8f9;
+  border-bottom-color: #d8e1e5;
+}
+.node-head strong {
+  font-size: 13px;
+}
+.node.selected {
+  border-color: #64889b;
+  box-shadow:
+    0 0 0 1px #64889b,
+    0 4px 12px #30495724;
+}
+.graph-pan-joystick,
+.graph-pan-joystick:hover,
+.graph-pan-joystick:active {
+  background: #e9f0f3;
+  border-color: #aabec8;
+  box-shadow:
+    inset 0 2px 5px #879da833,
+    0 3px 8px #30495730;
+}
+.graph-pan-joystick-knob {
+  border-color: #a9bdc8;
+  background: radial-gradient(circle at 40% 30%, #fff, #cfdee5);
+  box-shadow:
+    inset 0 1px #fff,
+    0 2px 5px #30495730;
+}
