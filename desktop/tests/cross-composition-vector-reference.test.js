@@ -748,13 +748,13 @@ test('standalone Apply and isolated preview preflight every earlier project synt
   }
 });
 
-test('wrapper accepts schemas 64 through 66 and rejects future schema 67', () => {
+test('wrapper accepts schemas 64 through 67 and rejects future schema 68', () => {
   const project = fixture();
   project.compositionSchemaVersion = 2;
-  for (const schemaVersion of [64, 65, 66])
+  for (const schemaVersion of [64, 65, 66, 67])
     assert.doesNotThrow(() => validateCompositionProject({ ...project, schemaVersion }));
   assert.throws(
-    () => validateCompositionProject({ ...project, schemaVersion: 67 }),
+    () => validateCompositionProject({ ...project, schemaVersion: 68 }),
     /unsupported/i,
   );
 });

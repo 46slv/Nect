@@ -621,8 +621,8 @@ test('low schema rejects point keys when their Curve owner exists; pure codec re
   const plain = fixture(),
     project = migrateLegacyDocumentToCompositionProject(plain.doc),
     futureSchemaVersion = MAX_DOCUMENT_SCHEMA_VERSION + 1;
-  assert.equal(MAX_DOCUMENT_SCHEMA_VERSION, 66);
-  for (const schemaVersion of [63, 64, 65, MAX_DOCUMENT_SCHEMA_VERSION]) {
+  assert.equal(MAX_DOCUMENT_SCHEMA_VERSION, 67);
+  for (const schemaVersion of [63, 64, 65, 66, MAX_DOCUMENT_SCHEMA_VERSION]) {
     const supported = { ...project, compositionSchemaVersion: 2, schemaVersion };
     assert.doesNotThrow(() => validateCompositionProject(supported));
     assert.equal(
@@ -815,6 +815,10 @@ test('prepared Composition edits retain the promoted wrapper and Undo/Redo', asy
     preparedFonts: () => ({}),
     assertFresh() {},
     activate() {},
+    stageActivation() {},
+    assertFreshForPublication() {},
+    publishActivation() {},
+    discardActivation() {},
     cancel() {},
   };
   const token = await owner.prepareCommand(
