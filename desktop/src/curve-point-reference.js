@@ -5,7 +5,8 @@ export const ARTWORK_REFERENCE_SCHEMA_VERSION = 62;
 export const COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION = 63;
 export const QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION = 64;
 export const COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION = 65;
-export const MAX_DOCUMENT_SCHEMA_VERSION = COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION;
+export const BOOLEAN_EXPRESSION_SCHEMA_VERSION = 66;
+export const MAX_DOCUMENT_SCHEMA_VERSION = BOOLEAN_EXPRESSION_SCHEMA_VERSION;
 export const CURVE_POINT_COMPOSITION_SCHEMA_VERSION = 2;
 
 const pointKey = /^([a-zA-Z0-9][a-zA-Z0-9:_-]{0,180})\.(position|handleA|handleB)$/;
@@ -352,7 +353,9 @@ export function remapExpressionReferences(
     owners.set(source.id, { id: copy.id, points });
   });
   for (const node of copiedNodes)
-    for (const q of expressionParameters(node))
+    for (const q of expressionParameters(node, {
+      includeUnsupported: sourceSchemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION,
+    }).filter((q) => ['Scalar', 'Vector2', 'Color', 'Boolean'].includes(q.type)))
       q.expression = q.expression.replace(refArguments, (match, id, comma, key, offset, source) => {
         const owner = owners.get(id);
         if (!owner) return match;

@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateBoundaryCommand } from './helpers/boundary-controls.js';
 import assert from 'node:assert/strict';
@@ -242,6 +243,7 @@ try {
   }
   await activateBoundaryCommand(page, 'graph-fit');
   await page.locator(`.graph .node[data-id="${copy('Mask').id}"] .node-head .type-tag`).click();
+  await openGraphControl(page.locator(`.graph [data-preview="${copy('Mask').id}"]`));
   await page.locator(`.graph [data-preview="${copy('Mask').id}"]`).click();
   const exported = await page.evaluate(() => window.nect.export());
   assert.match(exported, /<mask /);
@@ -418,6 +420,7 @@ try {
   await page.keyboard.press('Control+z');
   assert.deepEqual(await page.evaluate(() => window.nect.projectSnapshot()), firstOuter);
   await activateBoundaryCommand(page, 'graph-fit');
+  await openGraphControl(page.locator(`.graph [data-preview="${outerFillCopy.id}"]`));
   await page.locator(`.graph [data-preview="${outerFillCopy.id}"]`).click();
   const savedOuter = await page.evaluate(() => window.nect.projectSnapshot()),
     savedOuterText = serializeCompositionProject(savedOuter);

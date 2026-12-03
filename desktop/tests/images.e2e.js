@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand, revealCommandMenu } from './command-menu-actions.js';
 import { chromium } from 'playwright-core';
@@ -150,6 +151,7 @@ try {
   await page.locator('[data-action="redo"]').click();
   await page.locator('[data-action="undo"]').click();
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${imageId}"]`));
   await page.locator(`[data-layer-lock="${imageId}"]`).click();
   const locked = await snapshot();
   await page.mouse.move(...start);
@@ -158,6 +160,7 @@ try {
   await page.mouse.up();
   assert.equal(await snapshot(), locked);
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${imageId}"]`));
   await page.locator(`[data-layer-lock="${imageId}"]`).click();
   const beforePen = await snapshot();
   await page.getByRole('button', { name: 'Pen / Curve', exact: true }).click();
@@ -190,11 +193,13 @@ try {
   ]);
   // Guides, image guide layers and hidden layers never enter either export.
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-guide="${imageId}"]`));
   await page.locator(`[data-layer-guide="${imageId}"]`).click();
   const guidePNG = await download('export-png', 'test-results/workflow-guide-excluded.png');
   assert.deepEqual((await pixels(guidePNG, [[340, 120]])).colors, [[0, 0, 0, 0]]);
   assert.doesNotMatch(await page.evaluate(() => window.nect.export()), /<image /);
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-guide="${imageId}"]`));
   await page.locator(`[data-layer-guide="${imageId}"]`).click();
   await ensureWorkspacePanel(page, 'layers');
   await page.locator(`[data-visible="${imageId}"]`).click();

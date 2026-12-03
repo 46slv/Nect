@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
@@ -31,6 +32,7 @@ try {
     input = card.locator(`.field[data-key="path"] [data-path-source]`),
     before = await page.evaluate(() => JSON.stringify(window.nect.document));
   assert.deepEqual(await page.evaluate(() => window.nect.evaluate().path), { contours: [] });
+  await openGraphControl(input);
   await input.selectOption(fill.id);
   const connected = await page.evaluate(() => JSON.stringify(window.nect.document)),
     result = await page.evaluate(() => window.nect.evaluate().path);

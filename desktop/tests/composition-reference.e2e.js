@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 // Actual production bundle/CSP, browser UI and exported SVG raster alpha checks.
 import assert from 'node:assert/strict';
@@ -158,6 +159,7 @@ try {
   assert.equal(await saved(), original);
   // UI duplication retains the original target; one Undo removes the instance.
   await select(ref.id);
+  await openGraphControl(page.locator(`.graph [data-duplicate="${ref.id}"]`));
   await page.locator(`.graph [data-duplicate="${ref.id}"]`).click();
   assert.equal(
     await page.evaluate(

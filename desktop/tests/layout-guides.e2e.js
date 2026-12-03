@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { revealBoundary } from './helpers/boundary-controls.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { loadDemoFixture } from './helpers/browser-fixture-setup.js';
@@ -30,6 +31,8 @@ const click = async (selector) => {
   if (selector.startsWith('[data-layout-')) await openArtworkPanel(page, 'layout-panel');
   if (/^\[data-(?:lock|select|add)-guide/.test(selector))
     await openArtworkPanel(page, 'guides-panel');
+  if (/^\[data-(?:layer-guide|layer-lock)/.test(selector))
+    await revealLayerAction(page, page.locator(selector));
   await page.locator(selector).click();
 };
 const undo = () => click('[data-action="undo"]');

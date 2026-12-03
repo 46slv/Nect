@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { chromium } from 'playwright-core';
 import { openMoreTypography } from './helpers/text-inspector.js';
@@ -149,6 +150,7 @@ try {
   assert.equal(await saved(), aligned);
   await page.locator('[data-action="redo"]').click();
   assert.equal(await saved(), editedSource);
+  await openGraphControl(page.locator(`.graph [data-delete="${ids.curve}"]`));
   await page.locator(`.graph [data-delete="${ids.curve}"]`).click();
   assert.equal(await saved(), editedSource);
   assert.match(await page.locator('.status .message').innerText(), /Missing source/);

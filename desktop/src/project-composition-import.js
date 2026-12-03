@@ -11,6 +11,8 @@ import {
   COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION,
   QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
   COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+  BOOLEAN_EXPRESSION_SCHEMA_VERSION,
+  allExpressionParameters,
   nodesHaveComponentCompositionReferenceSyntax,
   nodesHaveQualifiedColorReferenceSyntax,
   nodesHaveCompositionPropertyReferenceSyntax,
@@ -57,6 +59,21 @@ export function prepareCompositionImport(current, sourceText, compositionId, opt
   };
   visit(compositionId);
   const selectedLayers = [...needed].map((id) => layers.get(id));
+  const hasLegacyBoolean = (layers) =>
+    layers.some((layer) =>
+      layer.nodes.some((node) =>
+        allExpressionParameters(node).some((q) => q.type === 'Boolean' && q.expression),
+      ),
+    );
+  if (
+    (source.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      current.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      hasLegacyBoolean(selectedLayers)) ||
+    (current.schemaVersion < BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      source.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION &&
+      hasLegacyBoolean(current.layers))
+  )
+    throw Error('Legacy Boolean expressions cannot be promoted safely');
   if (selectedLayers.some((layer) => nodesHaveComponentCompositionReferenceSyntax(layer.nodes))) {
     if (source.schemaVersion >= COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION)
       throw Error('Import of Component Composition references is not supported');

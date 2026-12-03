@@ -5337,3 +5337,54 @@ input[data-color-scrub-step] {
 .workspace-panel-bar-right button::after {
   right: calc(100% + 6px);
 }
+
+/* Compact layer list; management remains available from each row. */
+.workspace-drawer[data-visible-group='editing'] .layer {
+  grid-template-columns: 28px minmax(0, 1fr) 30px;
+  gap: 4px;
+  padding: 2px 8px;
+}
+.layer-menu {
+  min-width: 0;
+}
+.layer-menu > summary {
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  line-height: 24px;
+}
+.layer-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.layer-menu > summary:focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 1px;
+}
+.layer-menu .layer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 4px;
+}
+.layer:has(.layer-menu[open]) .layer-menu {
+  display: contents;
+}
+.layer-menu[open] > summary {
+  grid-column: 3;
+  grid-row: 1;
+}
+.layer-menu[open] .layer-actions {
+  grid-column: 1 / -1;
+}
+.layer-solo-status:not(:has(button)) {
+  display: none;
+}
+.graph-panel > .graph-toolbar .graph-layer-name {
+  flex: 0 1 110px;
+  min-width: 36px;
+  color: #344c5b;
+  font-weight: 600;
+}

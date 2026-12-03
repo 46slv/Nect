@@ -19,6 +19,10 @@
 .graph .node.selected .node-head {
   background: #d9e8ef;
 }
+.graph .node.collapsed .node-head {
+  min-height: 30px;
+  padding-block: 4px;
+}
 .graph .node-head strong {
   font-size: 13px;
   color: #203c4b;
@@ -28,6 +32,9 @@
 }
 .graph .node-body {
   padding: 6px var(--body-inset) 8px;
+}
+.graph .node.collapsed .compact-body {
+  padding-block: 0;
 }
 .graph .node .field[data-type]:not(.compact-field) {
   grid-template-columns: minmax(52px, 0.8fr) minmax(70px, 1fr) auto;

@@ -1,5 +1,6 @@
 import { displayColorLabels as disambiguateLabels } from './color-display-labels.js';
 import { boundedDisplayPart } from './shared-color-uses.js';
+import { starParameterLabel } from './parameter-display-label.js';
 
 // Context is presentation only: references keep their complete layer/node IDs.
 function artworkTargetDisplay(document, activeLayerId) {
@@ -49,6 +50,14 @@ function artworkTargetDisplay(document, activeLayerId) {
       : '';
   const labelFor = (target) => {
     const part = nodeParts.get(target.nodeId);
+    const humanKey = starParameterLabel(nodes.get(target.nodeId)?.type, target.key);
+    if (humanKey !== target.key) {
+      const name =
+        !part?.truncated && target.name.trim()
+          ? target.name
+          : nodeLabels.get(target.nodeId) || 'Untitled';
+      return `${name} · ${humanKey}${target.component ? `.${target.component}` : ''}`;
+    }
     if (!part?.truncated && target.name.trim()) return target.label;
     const name = nodeLabels.get(target.nodeId) || 'Untitled';
     if (target.pointOrdinal) {
@@ -81,7 +90,10 @@ function artworkTargetDisplay(document, activeLayerId) {
     completion(target) {
       const contextLabel = contextFor(target),
         label = labelFor(target),
-        fullName = fullNameFor(target, contextLabel);
+        fullName = fullNameFor(target, contextLabel),
+        humanKey = starParameterLabel(nodes.get(target.nodeId)?.type, target.key);
+      const terms = contextLabel ? [...contextSearchTerms.get(target.layerId)] : [];
+      if (humanKey !== target.key) terms.push(...humanKey.split(' '));
       return contextLabel || label !== target.label || fullName
         ? {
             ...target,
@@ -90,10 +102,10 @@ function artworkTargetDisplay(document, activeLayerId) {
             ...(contextLabel
               ? {
                   contextLabel,
-                  contextSearchTerms: contextSearchTerms.get(target.layerId),
                   contextSearchText: layers.get(target.layerId)?.name,
                 }
               : {}),
+            ...(terms.length ? { contextSearchTerms: terms } : {}),
           }
         : target;
     },

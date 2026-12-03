@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
@@ -62,6 +63,7 @@ const lockedRow = page
   .locator('.layer')
   .filter({ has: page.locator('[data-layer-lock][title="Toggle layer lock"]') })
   .first();
+await revealLayerAction(page, lockedRow.locator('[data-layer-lock]'));
 await lockedRow.locator('[data-layer-lock]').click();
 const lockedId = await lockedRow.getAttribute('data-layer');
 await lockedRow.locator('.name').click();

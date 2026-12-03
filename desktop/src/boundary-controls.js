@@ -51,10 +51,15 @@ export function ensureBoundaryControls(app, document) {
   if (!graph || !canvas || !panel || scope.graphToolbar === graph) return;
   scope.observer?.disconnect();
   const add = graph.querySelector('#add-node');
+  const graphName = graph.querySelector('.graph-layer-name');
+  if (graphName) {
+    graphName.setAttribute('aria-label', `Node graph for ${graphName.textContent}`);
+    graphName.textContent = `Graph · ${graphName.textContent}`;
+  }
   const graphExtras = document.createElement('div');
   graphExtras.className = 'boundary-graph-extras';
   for (const node of [...graph.children]) {
-    if (node === add) continue;
+    if (node === add || node === graphName) continue;
     if (node.matches('strong, .graph-layer-name, .spacer')) node.remove();
     else graphExtras.append(node);
   }
@@ -107,6 +112,7 @@ export function ensureBoundaryControls(app, document) {
   }
   graphExtras.append(preset);
   if (groups) graphExtras.append(groups);
+  if (graphName) graph.append(graphName);
   graph.append(add, graphToggle, graphExtras);
   const output = canvas.querySelector('[data-zoom="canvas"]');
   const canvasExtras = document.createElement('div');

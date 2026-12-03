@@ -1,3 +1,5 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import {
@@ -92,6 +94,7 @@ try {
   await load(imported.snapshot());
   await ensureWorkspacePanel(page, 'layers');
   const beforeReferencedDelete = await snapshot();
+  await revealLayerAction(page, deletion(source.id));
   await deletion(source.id).click();
   assert.equal(await snapshot(), beforeReferencedDelete);
   const refusal = await page.locator('.status .message').textContent();
@@ -155,6 +158,7 @@ try {
     if (mode === 'guide') target.guide = true;
     await load(doc);
     await select(doc.layers[2].id);
+    await revealLayerAction(page, deletion(target.id));
     await deletion(target.id).click();
     await clear();
     assert.deepEqual(JSON.parse(await snapshot()).layers, doc.layers.slice(1));
@@ -209,6 +213,7 @@ try {
   await select(id);
   const before = await snapshot();
   await page.locator('.graph-scroll').press('Delete');
+  await revealLayerAction(page, deletion(id));
   await deletion(id).press('Delete');
   await stage().press('Control+Delete');
   assert.equal(await snapshot(), before);
@@ -310,6 +315,7 @@ try {
 
   // Stale explicit IDs and held keys cannot cascade into the new active neighbor.
   await load(doc);
+  await revealLayerAction(page, deletion(id));
   await deletion(id).click();
   const deleted = await snapshot();
   await page.evaluate((id) => {
@@ -346,6 +352,7 @@ try {
   const full = deletionDocument();
   while (full.layers.length < 100) full.layers.push(blankLayer());
   await load(full);
+  await revealLayerAction(page, deletion(full.layers[50].id));
   await deletion(full.layers[50].id).click();
   await page.locator('[data-tool="Circle"]').click();
   assert.equal(JSON.parse(await snapshot()).layers.length, 100);
@@ -357,8 +364,10 @@ try {
   layer.nodes.push(extra);
   await load(nodes);
   await select(layer.id);
+  await openGraphControl(page.locator(`[data-duplicate="${extra.id}"]`));
   await page.locator(`[data-duplicate="${extra.id}"]`).click();
   assert.equal(JSON.parse(await snapshot()).layers[1].nodes.length, 5);
+  await openGraphControl(page.locator(`[data-delete="${extra.id}"]`));
   await page.locator(`[data-delete="${extra.id}"]`).click();
   assert.equal(JSON.parse(await snapshot()).layers.length, 3);
   assert.equal(JSON.parse(await snapshot()).layers[1].nodes.length, 4);

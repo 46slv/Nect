@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import { loadDemoFixture } from './helpers/browser-fixture-setup.js';
@@ -318,7 +319,9 @@ try {
     remapId = await page.evaluate(
       () => window.nect.document.layers[0].nodes.find((n) => n.type === 'Path Remap').id,
     );
+  await openGraphControl(page.locator(`.node[data-id="${boolId}"] [data-key="a"] select`));
   await page.locator(`.node[data-id="${boolId}"] [data-key="a"] select`).selectOption(curve.id);
+  await openGraphControl(page.locator(`[data-preview="${remapId}"]`));
   await page.locator(`[data-preview="${remapId}"]`).click();
   assert.equal(await page.evaluate(() => window.nect.evaluate().error), null);
   // New-card placement must not overlap, including the tall explicit source Curve.
@@ -373,7 +376,7 @@ try {
     .fill('20');
   await page.keyboard.press('Tab');
   await page.waitForTimeout(30);
-  await remapField.locator('[data-connect-menu]').click();
+  await remapField.locator('.mini[data-connect-menu]').click();
   await page.getByRole('dialog').getByLabel('Input source').selectOption(vectorId);
   await page.getByRole('dialog').getByRole('button', { name: 'Apply', exact: true }).click();
   assert.equal(

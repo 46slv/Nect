@@ -1,3 +1,4 @@
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import { loadDemoFixture } from './helpers/browser-fixture-setup.js';
@@ -132,10 +133,12 @@ try {
   await page.locator('[data-action="undo"]').click();
   assert.deepEqual(await center(), before);
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${ids.l}"]`));
   await page.locator(`[data-layer-lock="${ids.l}"]`).click();
   await drag();
   assert.deepEqual(await center(), before);
   await ensureWorkspacePanel(page, 'layers');
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${ids.l}"]`));
   await page.locator(`[data-layer-lock="${ids.l}"]`).click();
   for (const [action, ext] of [
     ['save', 'json'],

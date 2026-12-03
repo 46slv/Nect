@@ -150,23 +150,7 @@ test('legacy 24/25 files retain version; only bare value syntax promotes to 26 i
     assert.throws(() => deserialize(JSON.stringify(old)), /schemaVersion 26/);
   }
 });
-test('composition lock and unsupported Boolean base editing reject without changes', () => {
-  const doc = document(),
-    l = doc.layers[0],
-    n = node('Toggle');
-  l.nodes.push(n);
-  const s = new CommandSession(doc),
-    before = serialize(s.snapshot());
-  assert.throws(
-    () =>
-      s.dispatch({
-        ...s.state,
-        type: 'set-parameter-base',
-        payload: { layerId: l.id, nodeId: n.id, key: 'value', value: true },
-      }),
-    /Scalar, Vector2 or Color/,
-  );
-  assert.equal(serialize(s.snapshot()), before);
+test('composition lock rejects authored base editing', () => {
   const f = fixture();
   const locked = f.s.snapshot();
   locked.layers[0].locked = true;

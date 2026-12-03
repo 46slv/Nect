@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import { chromium } from 'playwright-core';
@@ -64,6 +65,7 @@ try {
   await page
     .locator('.node[data-id="reference-position"] .node-head strong')
     .click({ modifiers: ['Shift'] });
+  await openGraphControl(page.locator('.graph [data-duplicate="reference-position"]'));
   await page.locator('.graph [data-duplicate="reference-position"]').click();
   const copies = await page.evaluate(() =>
     window.nect.document.layers[0].nodes.filter((n) => n.name.endsWith(' copy')),
@@ -83,6 +85,7 @@ try {
   );
   await undo();
   // Deletion retains the missing ID; save/reload cannot substitute an unrelated source or stale cache.
+  await openGraphControl(page.locator('.graph [data-delete="reference-title"]'));
   await page.locator('.graph [data-delete="reference-title"]').click();
   await select('reference-position');
   assert.match(

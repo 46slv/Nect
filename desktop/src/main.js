@@ -77,6 +77,7 @@ import { createViewerState, mountViewers, updateViewers } from './node-viewers.j
 import { createCompositionViewStateStore } from './composition-view-state.js';
 import { attachExpressionCompletion, expressionReferenceType } from './expression-completion.js';
 import { expressionTargetDisplay } from './expression-target-display.js';
+import { starParameterLabel } from './parameter-display-label.js';
 import { matchingNamedInstance } from './variable-font/named-instances.js';
 import { collectCharacterSnapGeometry, characterGapGuidePath } from './character-snapping.js';
 import { transformCharacterPoint } from './character-geometry.js';
@@ -5046,6 +5047,26 @@ function transformUniformScale(n) {
     return true;
   }
 }
+function booleanField(n, key, q, name, locked) {
+  const driven = !!(q.expression || q.source),
+    input = driven ? 'data-base' : 'data-value',
+    caption = esc(driven ? `${n.name} ${name} base` : name),
+    disabled = locked ? 'disabled' : '';
+  const control =
+    n.type === 'Mask' && key === 'luminance'
+      ? `<select ${input} data-mask-luminance aria-label="${driven ? 'Image mask mode base' : 'Image mask mode'}" ${disabled}><option value="alpha" ${q.value ? '' : 'selected'}>Alpha</option><option value="luminance" ${q.value ? 'selected' : ''}>Luminance (sRGB)</option></select>`
+      : `<input aria-label="${caption}" ${input} type="checkbox" ${q.value ? 'checked' : ''} ${disabled}>`;
+  if (!driven) return control;
+  let result,
+    issue = '';
+  try {
+    result = renderEvaluation.parameterValue(n.id, key);
+  } catch (error) {
+    result = 'Cannot evaluate';
+    issue = ` title="${esc(error.message)}" aria-description="${esc(error.message)}"`;
+  }
+  return `<div class="authored-control"><div class="base-inputs"><label class="base-component">Base${control}</label></div><output class="parameter-result" aria-label="${esc(name)} result"${issue}>${q.source ? 'Connected result' : 'Result'} · ${esc(String(result))}</output>${q.expression ? `<details class="parameter-expression"><summary>${q.source ? 'Expression paused by connection' : 'Expression'}</summary><input class="expression" aria-label="${esc(name)} expression" data-expression value="${esc(q.expression)}" ${disabled}></details>` : ''}</div>`;
+}
 function field(n, key, q, inspector = false) {
   let source = current().nodes.find((x) => x.id === q.source),
     locked =
@@ -5179,6 +5200,7 @@ function field(n, key, q, inspector = false) {
                                                 : key.includes('.')
                                                   ? key.split('.').at(-1)
                                                   : key;
+  if (n.type === 'Star') name = starParameterLabel(n.type, key);
   if (n.type === 'Keyer')
     name =
       { path: 'Image', keyColor: 'Key color', tolerance: 'Range', softness: 'Softness' }[key] ||
@@ -5286,11 +5308,13 @@ function field(n, key, q, inspector = false) {
     control += sharedColors.bindingControl(n, key, q, current().id);
     if (n.type === 'Keyer' && key === 'keyColor')
       control += `<button class="mini" data-keyer-pick="${n.id}" ${disabled ? 'disabled' : ''}>${driven ? 'Pick base from input' : 'Pick from input'}</button>`;
-  } else if (n.type === 'Mask' && key === 'luminance')
-    control = `<select data-value data-mask-luminance aria-label="Image mask mode" ${current().locked || locked || !current().nodes.some((x) => x.id === n.params.mask.source && outputType(x) === 'Image') ? 'disabled' : ''}><option value="alpha" ${!displayed ? 'selected' : ''}>Alpha</option><option value="luminance" ${displayed ? 'selected' : ''}>Luminance (sRGB)</option></select>`;
-  else if (q.type === 'Boolean')
-    control = `<input aria-label="${esc(name)}" data-value type="checkbox" ${displayed ? 'checked' : ''} ${locked ? 'disabled' : ''}>`;
-  else if (['Scalar', 'Vector2'].includes(q.type) && (q.expression || q.source)) {
+  } else if (q.type === 'Boolean') {
+    const maskModeUnavailable =
+      n.type === 'Mask' &&
+      key === 'luminance' &&
+      !current().nodes.some((x) => x.id === n.params.mask.source && outputType(x) === 'Image');
+    control = booleanField(n, key, q, name, locked || maskModeUnavailable);
+  } else if (['Scalar', 'Vector2'].includes(q.type) && (q.expression || q.source)) {
     const baseLocked =
       current().locked ||
       q.locked ||
@@ -5325,7 +5349,7 @@ function field(n, key, q, inspector = false) {
       )
       .join('');
   if (angleDial && !q.source && !q.expression) control += repeaterAngleControl(n, q);
-  return `<div class="field ${q.source ? 'connected' : ''}" data-node="${n.id}" data-key="${esc(key)}" data-type="${q.type}"><label>${esc(name)}${n.type === 'Stroke' && key === 'width' ? ' (px)' : ''}</label><div class="field-tools">${!['Path', 'PaintedPath', 'Image'].includes(q.type) ? `<button class="mini" data-connect-menu title="Connect ${esc(name)} input" aria-label="Connect ${esc(n.name + ' ' + name)} input">↗</button>` : ''}<button class="lock" data-lock title="${q.locked ? 'Unlock' : 'Lock'} ${esc(name)}">${q.locked ? '🔒' : '○'}</button>${['Scalar', 'Vector2', 'Color'].includes(q.type) ? `<button class="mini" data-fx aria-label="Expression and parameter references: ${esc(n.name + ' ' + name)}" title="Expression and parameter references: Vector2 uses X; Y">${workspaceIcon('expression')}</button>` : ''}</div><div class="field-controls" title="${q.source ? esc('Saved fallback: ' + JSON.stringify(q.value)) : ''}">${q.source ? `<button class="socket input" title="Drag to empty space to disconnect; right-click to disconnect" aria-label="Disconnect ${esc(name)}"></button>` : !inspector ? `<button class="socket available-input" data-connect-menu aria-label="${esc(n.name + ' ' + name)} input" title="Connect ${esc(name)} input"></button>` : ''}${control}</div>${source && !['Path', 'PaintedPath', 'Image'].includes(q.type) ? `<span class="source-name">← ${esc(source.name + (q.sourcePort ? ' ' + (outputPorts(source).find((p) => p.id === q.sourcePort)?.label || q.sourcePort) : ''))} · connected value</span>` : ''}</div>`;
+  return `<div class="field ${q.source ? 'connected' : ''}" data-node="${n.id}" data-key="${esc(key)}" data-type="${q.type}"><label>${esc(name)}${n.type === 'Stroke' && key === 'width' ? ' (px)' : ''}</label><div class="field-tools">${!['Path', 'PaintedPath', 'Image'].includes(q.type) ? `<button class="mini" data-connect-menu title="Connect ${esc(name)} input" aria-label="Connect ${esc(n.name + ' ' + name)} input">↗</button>` : ''}<button class="lock" data-lock title="${q.locked ? 'Unlock' : 'Lock'} ${esc(name)}">${q.locked ? '🔒' : '○'}</button>${['Scalar', 'Vector2', 'Color', 'Boolean'].includes(q.type) ? `<button class="mini" data-fx aria-label="Expression and parameter references: ${esc(n.name + ' ' + name)}" title="Expression and parameter references: Vector2 uses X; Y">${workspaceIcon('expression')}</button>` : ''}</div><div class="field-controls" title="${q.source ? esc('Saved fallback: ' + JSON.stringify(q.value)) : ''}">${q.source ? `<button class="socket input" title="Drag to empty space to disconnect; right-click to disconnect" aria-label="Disconnect ${esc(name)}"></button>` : !inspector ? `<button class="socket available-input" data-connect-menu aria-label="${esc(n.name + ' ' + name)} input" title="Connect ${esc(name)} input"></button>` : ''}${control}</div>${source && !['Path', 'PaintedPath', 'Image'].includes(q.type) ? `<span class="source-name">← ${esc(source.name + (q.sourcePort ? ' ' + (outputPorts(source).find((p) => p.id === q.sourcePort)?.label || q.sourcePort) : ''))} · connected value</span>` : ''}</div>`;
 }
 // Presentation-only state; Canvas selection remains the single point selection owner.
 const pointPanelViews = new Map();
@@ -7059,6 +7083,13 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   const canvasEditorFocused = canvasEditor === document.activeElement;
   const inspectorScroll = resetView ? 0 : document.querySelector('.inspector')?.scrollTop || 0;
   const layersScroll = resetView ? 0 : document.querySelector('.layers')?.scrollTop || 0;
+  const openLayerMenus = new Set(
+    resetView
+      ? []
+      : [...app.querySelectorAll('.layer-menu[open]')].map(
+          (menu) => menu.closest('.layer').dataset.layer,
+        ),
+  );
   const colorsScroll = resetView ? 0 : app.querySelector('.shared-colors-panel')?.scrollTop || 0;
   const guideScroll = resetView
     ? [0, 0]
@@ -7168,7 +7199,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     .map((x) =>
       typeof x === 'string'
         ? x
-        : `<div class="layer ${x.folderMember ? 'folder-member' : ''} ${!x.visible ? 'is-hidden' : ''} ${x.guide ? 'is-guide' : ''} ${(artworkTarget ? artworkSelection.has(x.id) : !selectedLayerFolders.size && x.id === l.id) ? 'selected' : ''}" data-layer="${x.id}" data-folder-depth="${x.folderDepth}" style="margin-left:${x.folderDepth * 12}px"><button class="layer-visibility" data-visible="${x.id}" aria-label="${x.visible ? 'Hide' : 'Show'} layer: ${esc(x.name)}" aria-pressed="${x.visible}" title="${x.visible ? 'Hide' : 'Show'} layer in canvas and export">${workspaceIcon(x.visible ? 'eye' : 'eye-off')}</button><button class="layer-solo" data-layer-solo="${x.id}" aria-label="Solo layer: ${esc(x.name)}" aria-pressed="${x.solo === true}" title="Solo in preview and SVG/PNG; multiple allowed; Hide remains in effect">S</button>${nameEdit?.layerId === x.id && !nameEdit.nodeId ? nameInput('layer', x.id) : `<button class="name" data-select-layer="${x.id}" aria-pressed="${artworkTarget ? artworkSelection.has(x.id) : false}" title="${esc(x.name)} · Click to select; Shift-click to add/remove. Double-click or F2 to rename">${esc(x.name)}</button>`}<button data-layer-guide="${x.id}" class="${x.guide ? 'active' : ''}" aria-label="${x.guide ? 'Make artwork layer' : 'Make guide layer'}: ${esc(x.name)}" aria-pressed="${!!x.guide}" title="${x.guide ? 'Guide layer: excluded from SVG' : 'Convert to guide layer'}" ${x.locked ? 'disabled' : ''}>${x.guide ? 'Guide' : '◇'}</button><button data-layer-lock="${x.id}" title="Toggle layer lock">${x.locked ? '🔒' : '○'}</button><div class="layer-actions">${['backward', 'forward'].map((direction) => `<button data-order-layer="${x.id}" data-order-direction="${direction}" aria-label="${direction === 'forward' ? 'Forward' : 'Backward'} one position: ${esc(x.name)}">${direction === 'forward' ? 'Forward ↑' : 'Backward ↓'}</button>`).join('')}<button class="danger" data-delete-layer="${x.id}" aria-label="Delete layer: ${esc(x.name)}" ${x.locked || deletionBusy() ? 'disabled' : ''} title="Delete this entire layer and its graph (Undo available)">Delete layer</button></div></div>`,
+        : `<div class="layer ${x.folderMember ? 'folder-member' : ''} ${!x.visible ? 'is-hidden' : ''} ${x.guide ? 'is-guide' : ''} ${(artworkTarget ? artworkSelection.has(x.id) : !selectedLayerFolders.size && x.id === l.id) ? 'selected' : ''}" data-layer="${x.id}" data-folder-depth="${x.folderDepth}" style="margin-left:${x.folderDepth * 12}px"><button class="layer-visibility" data-visible="${x.id}" aria-label="${x.visible ? 'Hide' : 'Show'} layer: ${esc(x.name)}" aria-pressed="${x.visible}" title="${x.visible ? 'Hide' : 'Show'} layer in canvas and export">${workspaceIcon(x.visible ? 'eye' : 'eye-off')}</button>${nameEdit?.layerId === x.id && !nameEdit.nodeId ? nameInput('layer', x.id) : `<button class="name" data-select-layer="${x.id}" aria-pressed="${artworkTarget ? artworkSelection.has(x.id) : false}" title="${esc(x.name)} · Click to select; Shift-click to add/remove. Double-click or F2 to rename">${esc(x.name)}</button>`}<details class="layer-menu"><summary aria-label="Layer actions: ${esc(x.name)}" title="Layer actions">⋯</summary><div class="layer-actions"><button class="layer-solo" data-layer-solo="${x.id}" aria-label="Solo layer: ${esc(x.name)}" aria-pressed="${x.solo === true}" title="Solo in preview and SVG/PNG; multiple allowed; Hide remains in effect">S</button><button data-layer-guide="${x.id}" class="${x.guide ? 'active' : ''}" aria-label="${x.guide ? 'Make artwork layer' : 'Make guide layer'}: ${esc(x.name)}" aria-pressed="${!!x.guide}" title="${x.guide ? 'Guide layer: excluded from SVG' : 'Convert to guide layer'}" ${x.locked ? 'disabled' : ''}>${x.guide ? 'Guide' : '◇'}</button><button data-layer-lock="${x.id}" title="Toggle layer lock">${x.locked ? '🔒' : '○'}</button>${['backward', 'forward'].map((direction) => `<button data-order-layer="${x.id}" data-order-direction="${direction}" aria-label="${direction === 'forward' ? 'Forward' : 'Backward'} one position: ${esc(x.name)}">${direction === 'forward' ? 'Forward ↑' : 'Backward ↓'}</button>`).join('')}<button class="danger" data-delete-layer="${x.id}" aria-label="Delete layer: ${esc(x.name)}" ${x.locked || deletionBusy() ? 'disabled' : ''} title="Delete this entire layer and its graph (Undo available)">Delete layer</button></div></details></div>`,
     )
     .join(
       '',
@@ -7192,6 +7223,8 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   workspacePanels.attach(app);
   prepareNumericInputs(app, result);
   for (const row of app.querySelectorAll('.layer[data-layer]')) row.tabIndex = 0;
+  for (const menu of app.querySelectorAll('.layer-menu'))
+    if (openLayerMenus.has(menu.closest('.layer').dataset.layer)) menu.open = true;
   // Keep controls and actionable states visible; put reference prose in
   // one optional help disclosure per editing region.
   for (const region of app.querySelectorAll('.node-body, .inspector-body'))
@@ -12549,7 +12582,14 @@ app.addEventListener('click', async (e) => {
     else {
       if (q.locked || current().locked) return;
       const dialog = document.createElement('dialog');
-      dialog.innerHTML = `<h3>Expression · ${esc(nn.name)} · ${esc(f.dataset.key)}</h3><p>${q.type === 'Vector2' ? 'X; Y expressions: value reads Base X on the left, Base Y on the right.' : 'value reads this input’s authored base.'} Type a function, node name, or parameter prefix for suggestions. ↑/↓ select; Tab/Enter insert; Escape dismisses. Insert a parameter reference, then add arithmetic. Leave blank for direct values.</p><input aria-label="Parameter expression" autocomplete="off" spellcheck="false"><p><button data-insert-reference>Insert parameter reference…</button></p><p><button data-confirm>Apply</button> <button data-cancel>Cancel</button></p>`;
+      const parameterLabel = starParameterLabel(nn.type, f.dataset.key);
+      const hint =
+        q.type === 'Boolean'
+          ? 'true / false · value (Base) · ! && ||'
+          : q.type === 'Vector2'
+            ? 'X; Y · value reads each component’s Base.'
+            : 'value reads this input’s Base.';
+      dialog.innerHTML = `<h3>Expression · ${esc(nn.name)} · ${esc(parameterLabel)}</h3><p>${esc(hint)}</p><input aria-label="Parameter expression" autocomplete="off" spellcheck="false"><p><button data-insert-reference>Insert parameter reference…</button></p><p><button data-confirm>Apply</button> <button data-cancel>Cancel</button></p>`;
       if (q.type === 'Color')
         dialog.innerHTML = `<h3>Color expression</h3><input aria-label="Parameter expression" autocomplete="off" spellcheck="false" placeholder="value"><p><button data-insert-reference>Insert Color reference…</button></p><p><button data-confirm>Apply</button> <button data-cancel>Cancel</button></p>`;
       const input = dialog.querySelector('input');
@@ -14569,7 +14609,8 @@ app.addEventListener('change', async (e) => {
         );
       } else {
         let value;
-        if (d.base !== undefined && !el.value.trim()) throw Error('Expected a finite number');
+        if (d.base !== undefined && q.type !== 'Boolean' && !el.value.trim())
+          throw Error('Expected a finite number');
         if (d.color !== undefined) {
           value = { ...(q.value || { hex: current().fill, alpha: 1 }) };
           if (d.color === 'alpha') {

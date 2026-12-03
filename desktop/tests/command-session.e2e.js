@@ -1,3 +1,6 @@
+import { loadDemoFixture } from './helpers/browser-fixture-setup.js';
+import { openGraphControl } from './helpers/graph-disclosures.js';
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -12,6 +15,7 @@ const clickUndo = () => page.locator('[data-action="undo"]').click();
 page.on('pageerror', (e) => errors.push(e.message));
 try {
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5184');
+  await loadDemoFixture(page);
   // This scenario exercises Inspector behavior; opening it is explicit in the new default-closed UI.
   await ensureWorkspacePanel(page, 'inspector');
   await page.waitForSelector('.shape');
@@ -90,12 +94,14 @@ try {
     /Expression and parameter references/,
   );
   page.once('dialog', (dialog) => dialog.accept('20 * 9'));
+  await openGraphControl(field().locator('[data-fx]'));
   await field().locator('[data-fx]').click();
   assert.equal(await field().locator('[data-expression]').inputValue(), '20 * 9');
   const expressed = await page.evaluate(() => window.nect.snapshot());
   await field().locator('[data-expression]').fill('1 / 0');
   await field().locator('[data-expression]').dispatchEvent('change');
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), expressed);
+  await openGraphControl(field().locator('[data-lock]'));
   await field().locator('[data-lock]').click();
   assert.equal(await field().locator('[data-expression]').isDisabled(), true);
   await clickUndo();
@@ -121,6 +127,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), metadata.before);
   await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'redo' }));
   const beforeBypass = await page.evaluate(() => window.nect.snapshot());
+  await openGraphControl(page.locator(`.graph .node[data-id="${metadata.math}"] [data-bypass]`));
   await page.locator(`.graph .node[data-id="${metadata.math}"] [data-bypass]`).click();
   assert.equal(
     (await page.evaluate(() => window.nect.snapshot())).layers[0].nodes.find(
@@ -130,11 +137,13 @@ try {
   );
   await clickUndo();
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), beforeBypass);
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${metadata.layerId}"]`));
   await page.locator(`[data-layer-lock="${metadata.layerId}"]`).click();
   await page.locator(`[data-visible="${metadata.layerId}"]`).click();
   const locked = await page.evaluate(() => window.nect.snapshot());
   assert.equal(locked.layers[0].locked, true);
   assert.equal(locked.layers[0].visible, false);
+  await revealLayerAction(page, page.locator(`[data-layer-lock="${metadata.layerId}"]`));
   await page.locator(`[data-layer-lock="${metadata.layerId}"]`).click();
   await page.locator(`[data-visible="${metadata.layerId}"]`).click();
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), beforeBypass);
@@ -144,6 +153,7 @@ try {
   const preview = await page.evaluate(() => window.nect.snapshot());
   assert.equal(preview.layers[0].nodes.at(-1).params.path.source, created.id);
   await clickUndo();
+  await openGraphControl(page.locator(`.graph [data-delete="${created.id}"]`));
   await page.locator(`.graph [data-delete="${created.id}"]`).click();
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), beforeBypass);
   await clickUndo();

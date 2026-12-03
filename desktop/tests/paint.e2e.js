@@ -1,3 +1,4 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import { chromium } from 'playwright-core';
@@ -76,6 +77,7 @@ try {
   const beforeTransform = await page.evaluate(() => JSON.stringify(window.nect.document)),
     beforeTransformSVG = await page.evaluate(() => window.nect.export());
   for (const source of [ids.f, ids.s, ids.o]) {
+    await openGraphControl(page.locator(`.graph .node[data-id="${ids.t}"] [data-path-source]`));
     await page.locator(`.graph .node[data-id="${ids.t}"] [data-path-source]`).selectOption(source);
     const transform = await page.evaluate(
       (id) => window.nect.document.layers[0].nodes.find((n) => n.id === id),

@@ -1,3 +1,5 @@
+import { openGraphControl } from './helpers/graph-disclosures.js';
+import { revealLayerAction } from './helpers/layer-actions.js';
 import { ensureWorkspacePanel } from './helpers/workspace-panels.js';
 import { activateCommand } from './command-menu-actions.js';
 import assert from 'node:assert/strict';
@@ -218,6 +220,7 @@ try {
   );
   assert.ok(Math.abs(moved[0] - 192) < 0.001 && Math.abs(moved[1] - 8) < 0.001);
   await select(instance.id);
+  await openGraphControl(page.locator(`.graph [data-duplicate="${instance.id}"]`));
   await page.locator(`.graph [data-duplicate="${instance.id}"]`).click();
   assert.equal(
     await page.evaluate(
@@ -512,6 +515,7 @@ try {
   await rename.press('Escape');
   await assertScroll();
   assert.equal(await page.locator(`[data-select-layer="${row.id}"]`).textContent(), 'Renamed part');
+  await revealLayerAction(page, page.locator(`[data-layer-solo="${row.id}"]`));
   await page.locator(`[data-layer-solo="${row.id}"]`).click();
   await assertScroll();
   assert.equal(
@@ -549,7 +553,11 @@ try {
     solo.layers.push(l);
   }
   await load(serialize(solo));
-  const soloClick = (i) => page.locator(`[data-layer-solo="${solo.layers[i].id}"]`).click();
+  const soloClick = async (i) => {
+    const action = page.locator(`[data-layer-solo="${solo.layers[i].id}"]`);
+    await revealLayerAction(page, action);
+    await action.click();
+  };
   await soloClick(1);
   assert.equal(await page.locator('.artboard .shape').count(), 1);
   assert.match(await page.evaluate(() => window.nect.export()), /#0000ff/);
