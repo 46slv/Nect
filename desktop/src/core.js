@@ -16,6 +16,16 @@ import {
 export { expression } from './expression-parser.js';
 import { JOIN_SLOT_LIMIT, validJoinSlotOrder } from './join-slots-protocol.js';
 import {
+  TANGENT_PATH_TYPE,
+  TANGENT_CIRCLE_LIMIT,
+  TANGENT_CIRCLE_TYPES,
+  validTangentCircleIds,
+  tangentCircleKey,
+  tangentCircleParameters,
+  readTangentCircle,
+} from './tangent-circles-protocol.js';
+import { isTangentPathUnavailable } from './tangent-path-geometry.js';
+import {
   CURVE_POINT_REFERENCE_SCHEMA_VERSION,
   CURVE_HANDLE_REFERENCE_SCHEMA_VERSION,
   ARTWORK_REFERENCE_SCHEMA_VERSION,
@@ -2675,6 +2685,7 @@ export function evaluate(
                 n.reference,
                 n.compositionReference,
                 n.paintMode,
+                n.tangentCircleIds,
                 external?.outputRevision,
                 inputs,
                 inputs.some(([, q]) => q.type === 'Color' && usesColorOperations(q.expression))
@@ -3537,7 +3548,7 @@ export function assertTextPathChange(
     try {
       current.run(n.id);
     } catch (error) {
-      if (isMissingReferenceTarget(error)) continue;
+      if (isMissingReferenceTarget(error) || isTangentPathUnavailable(error)) continue;
       const old = previousLayer?.nodes.find(
         (x) => x.id === n.id && (x.pathAttachment || x.textWrap),
       );
@@ -3728,6 +3739,7 @@ export function assertClosedOffsetChange(
       if (
         /^Connect (a |both )/.test(error.message) ||
         ['COMPOSITION_TARGET_UNSET', 'COMPOSITION_TARGET_MISSING'].includes(error.code) ||
+        isTangentPathUnavailable(error) ||
         isMissingReferenceTarget(error)
       )
         continue;
@@ -4264,6 +4276,20 @@ export function validate(doc) {
         for (const key of ['miterLimit', 'dashOffset'])
           if (!Object.hasOwn(n.params, key)) n.params[key] = clone(definitions.Stroke[key]);
       }
+      if (n.type !== TANGENT_PATH_TYPE && n.tangentCircleIds !== undefined)
+        throw Error('Circle order requires Tangent Path');
+      if (n.type === TANGENT_PATH_TYPE) {
+        if (!validTangentCircleIds(n.tangentCircleIds))
+          throw Error('Invalid Tangent Path circle order');
+        for (const id of n.tangentCircleIds) {
+          for (const [field, type] of Object.entries(TANGENT_CIRCLE_TYPES)) {
+            const q = n.params[tangentCircleKey(id, field)];
+            param(q, type);
+            if (field === 'radius' && q.value <= 0)
+              throw Error('Tangent Path radius must be positive');
+          }
+        }
+      }
       if (n.type !== 'Join Geometry' && n.joinInputOrder !== undefined)
         throw Error('Join input order requires Join Geometry');
       if (n.type !== 'Boolean' && n.booleanInputOrder !== undefined)
@@ -4367,7 +4393,8 @@ export function validate(doc) {
           (extraMaskFeather ? 1 : 0) +
           (extraMaskLuminance ? 1 : 0) +
           (n.type === 'Join Geometry' ? n.joinInputOrder.length - 2 : 0) +
-          (n.type === 'Boolean' && n.booleanInputOrder ? n.booleanInputOrder.length - 2 : 0)
+          (n.type === 'Boolean' && n.booleanInputOrder ? n.booleanInputOrder.length - 2 : 0) +
+          (n.type === TANGENT_PATH_TYPE ? n.tangentCircleIds.length * 3 : 0)
       )
         throw Error('Unexpected parameter');
       for (const key of extraTransform) param(n.params[key], transformExtensions[key].type);
@@ -7974,6 +8001,10 @@ export class CommandSession {
         'set-parameter-base',
         'set-parameter-expression',
         'set-parameter-lock',
+        'add-tangent-circle',
+        'duplicate-tangent-circle',
+        'delete-tangent-circle',
+        'reorder-tangent-circles',
         'set-text-content',
         'commit-text-draft',
         'set-text-settings',
@@ -8158,6 +8189,67 @@ export class CommandSession {
       );
       if (evaluated.error) throw Error(evaluated.error);
       result = { nodeId: created.id };
+    } else if (
+      [
+        'add-tangent-circle',
+        'duplicate-tangent-circle',
+        'delete-tangent-circle',
+        'reorder-tangent-circles',
+      ].includes(type)
+    ) {
+      if (transformNode?.type !== TANGENT_PATH_TYPE) throw Error('Select a Tangent Path node');
+      const ids = transformNode.tangentCircleIds;
+      const index = ids.indexOf(payload.circleId);
+      if (type === 'reorder-tangent-circles') {
+        if (
+          !validTangentCircleIds(payload.circleIds) ||
+          payload.circleIds.length !== ids.length ||
+          payload.circleIds.some((id) => !ids.includes(id))
+        )
+          throw Error('Circle order must include every existing circle exactly once');
+        transformNode.tangentCircleIds = [...payload.circleIds];
+      } else if (type === 'delete-tangent-circle') {
+        if (index < 0) throw Error('Select an existing circle');
+        if (ids.length === 1) throw Error('Keep at least one circle');
+        ids.splice(index, 1);
+        for (const field of Object.keys(TANGENT_CIRCLE_TYPES))
+          delete transformNode.params[tangentCircleKey(payload.circleId, field)];
+      } else {
+        if (ids.length >= TANGENT_CIRCLE_LIMIT) throw Error('Tangent Path circle limit reached');
+        const circleId = uid('circle');
+        if (type === 'duplicate-tangent-circle') {
+          if (index < 0) throw Error('Select an existing circle');
+          for (const field of Object.keys(TANGENT_CIRCLE_TYPES))
+            transformNode.params[tangentCircleKey(circleId, field)] = clone(
+              transformNode.params[tangentCircleKey(payload.circleId, field)],
+            );
+          ids.splice(index + 1, 0, circleId);
+        } else {
+          const source = ids.at(-1);
+          const evaluated = evaluate(
+            target,
+            resolveFonts(candidate, this.#fonts()),
+            candidate.imageAssets,
+            candidate,
+          );
+          const last = readTangentCircle(source, (key) => {
+            const parameter = transformNode.params[key];
+            try {
+              const value = evaluated.parameterValue(transformNode.id, key);
+              return parameter.type === 'Scalar' && value <= 0 ? parameter.value : value;
+            } catch {
+              return parameter.value;
+            }
+          });
+          const shifted = [last.center[0] + 3 * last.radius, last.center[1]];
+          if (!shifted.every(Number.isFinite))
+            throw Error('Circle offset is outside the finite range');
+          const values = { center: shifted, radius: last.radius, clockwise: last.wrap === 'cw' };
+          Object.assign(transformNode.params, tangentCircleParameters(circleId, values));
+          ids.push(circleId);
+        }
+        result = { circleId };
+      }
     } else if (type === 'create-node') {
       const created = node(payload.nodeType, ...(payload.position ?? [40, 40]));
       if (isImageDither(created.type))

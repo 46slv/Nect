@@ -110,6 +110,14 @@ import {
   projectParameterPresentation,
   renderParameterPresentations,
 } from './parameter-surface.js';
+import { tangentCircleKey } from './tangent-circles-protocol.js';
+import {
+  tangentCanvasOverlay,
+  tangentCanvasRows,
+  tangentCirclePanel,
+  tangentParameterLabel,
+} from './tangent-path-ui.js';
+import { snapTangentCircleCenter, snapTangentCircleRadius } from './tangent-path-snapping.js';
 import { artworkMarqueeIds } from './canvas-artwork-marquee.js';
 import { anchorMarqueeIds } from './direct-anchor-marquee.js';
 import { anchorAlignments, pointAlignmentContext } from './point-alignment.js';
@@ -4978,6 +4986,7 @@ function booleanInputNote(n) {
     : '';
 }
 function editorParameters(n) {
+  if (n.type === 'Tangent Path') return [];
   if (!isTransform(n)) {
     const entries = activeParameters(n);
     if (n.type === 'Boolean' && !n.booleanInputOrder && (n.params.b.source || n.params.b.locked))
@@ -5053,9 +5062,11 @@ function booleanField(n, key, q, name, locked) {
     caption = esc(driven ? `${n.name} ${name} base` : name),
     disabled = locked ? 'disabled' : '';
   const control =
-    n.type === 'Mask' && key === 'luminance'
-      ? `<select ${input} data-mask-luminance aria-label="${driven ? 'Image mask mode base' : 'Image mask mode'}" ${disabled}><option value="alpha" ${q.value ? '' : 'selected'}>Alpha</option><option value="luminance" ${q.value ? 'selected' : ''}>Luminance (sRGB)</option></select>`
-      : `<input aria-label="${caption}" ${input} type="checkbox" ${q.value ? 'checked' : ''} ${disabled}>`;
+    n.type === 'Tangent Path'
+      ? `<select ${input} data-tangent-wrap aria-label="${caption}" ${disabled}><option value="cw" ${q.value ? 'selected' : ''}>CW ↻</option><option value="ccw" ${q.value ? '' : 'selected'}>CCW ↺</option></select>`
+      : n.type === 'Mask' && key === 'luminance'
+        ? `<select ${input} data-mask-luminance aria-label="${driven ? 'Image mask mode base' : 'Image mask mode'}" ${disabled}><option value="alpha" ${q.value ? '' : 'selected'}>Alpha</option><option value="luminance" ${q.value ? 'selected' : ''}>Luminance (sRGB)</option></select>`
+        : `<input aria-label="${caption}" ${input} type="checkbox" ${q.value ? 'checked' : ''} ${disabled}>`;
   if (!driven) return control;
   let result,
     issue = '';
@@ -5077,129 +5088,131 @@ function field(n, key, q, inspector = false) {
       (isTransform(n) && key === 'scaleWidth' && transformUniformScale(n));
   const factor = isTransform(n) && ['scale', 'scaleWidth'].includes(key) ? 100 : 1;
   let name =
-    n.type === 'Join Geometry'
-      ? !q.source && !q.locked && key === n.joinInputOrder.at(-1)
-        ? 'Add path'
-        : `Path ${n.joinInputOrder.indexOf(key) + 1}`
-      : [
-            'Halftone',
-            'Ordered Dither',
-            'Line Screen',
-            'Error Diffusion Dither',
-            'Ordered Dither Image',
-            'Error Diffusion Dither Image',
-            'Luminance Instances',
-            'Luminance to Points',
-          ].includes(n.type)
-        ? {
-            path: n.params.path.type === 'Image' ? 'Image' : 'Source fill',
-            motif: 'Motif',
-            minScale: 'Scale at white',
-            maxScale: 'Scale at black',
-            minRotation: 'Angle at white (°)',
-            maxRotation: 'Angle at black (°)',
-            pitch:
-              n.type === 'Luminance to Points'
-                ? 'Point spacing (px; smaller = denser)'
-                : hasDotControls(n.type)
-                  ? 'Dot spacing (px; smaller = denser)'
-                  : 'Cell pitch (px)',
-            dotSize: n.type === 'Halftone' ? 'Maximum dot size (px)' : 'Dot size (px)',
-            dotSides: 'Polygon sides / star points',
-            dotRotation: 'Dot rotation (degrees)',
-            starInnerRatio: 'Star inner radius ratio',
-            invert: 'Invert luminance',
-            tonePower: 'Tone power · darkness response',
-            gridOrigin: 'Grid origin · cell (0, 0) top-left',
-          }[key] || key
-        : n.type === 'Instance on Points'
-          ? { path: 'Source', points: 'Points', alignTangent: 'Align Tangent' }[key] || key
-          : isTransform(n)
-            ? {
-                anchor: 'Anchor Point',
-                position: 'Position',
-                uniformScale: 'Uniform Scale',
-                scale: 'Scale Height (%)',
-                scaleWidth: 'Scale Width (%)',
-                skew: 'Skew',
-                skewAxis: 'Skew Axis',
-                rotation: 'Rotation',
-                offset: 'Legacy Offset',
-              }[key] || key
-            : n.type === 'Expand Stroke'
+    n.type === 'Tangent Path'
+      ? (tangentParameterLabel(key) ?? key)
+      : n.type === 'Join Geometry'
+        ? !q.source && !q.locked && key === n.joinInputOrder.at(-1)
+          ? 'Add path'
+          : `Path ${n.joinInputOrder.indexOf(key) + 1}`
+        : [
+              'Halftone',
+              'Ordered Dither',
+              'Line Screen',
+              'Error Diffusion Dither',
+              'Ordered Dither Image',
+              'Error Diffusion Dither Image',
+              'Luminance Instances',
+              'Luminance to Points',
+            ].includes(n.type)
+          ? {
+              path: n.params.path.type === 'Image' ? 'Image' : 'Source fill',
+              motif: 'Motif',
+              minScale: 'Scale at white',
+              maxScale: 'Scale at black',
+              minRotation: 'Angle at white (°)',
+              maxRotation: 'Angle at black (°)',
+              pitch:
+                n.type === 'Luminance to Points'
+                  ? 'Point spacing (px; smaller = denser)'
+                  : hasDotControls(n.type)
+                    ? 'Dot spacing (px; smaller = denser)'
+                    : 'Cell pitch (px)',
+              dotSize: n.type === 'Halftone' ? 'Maximum dot size (px)' : 'Dot size (px)',
+              dotSides: 'Polygon sides / star points',
+              dotRotation: 'Dot rotation (degrees)',
+              starInnerRatio: 'Star inner radius ratio',
+              invert: 'Invert luminance',
+              tonePower: 'Tone power · darkness response',
+              gridOrigin: 'Grid origin · cell (0, 0) top-left',
+            }[key] || key
+          : n.type === 'Instance on Points'
+            ? { path: 'Source', points: 'Points', alignTangent: 'Align Tangent' }[key] || key
+            : isTransform(n)
               ? {
-                  startWidthMultiplier: 'Start width multiplier',
-                  endWidthMultiplier: 'End width multiplier',
+                  anchor: 'Anchor Point',
+                  position: 'Position',
+                  uniformScale: 'Uniform Scale',
+                  scale: 'Scale Height (%)',
+                  scaleWidth: 'Scale Width (%)',
+                  skew: 'Skew',
+                  skewAxis: 'Skew Axis',
+                  rotation: 'Rotation',
+                  offset: 'Legacy Offset',
                 }[key] || key
-              : n.type === 'Dash Path'
+              : n.type === 'Expand Stroke'
                 ? {
-                    dashLength: 'Dash Length (px)',
-                    gapLength: 'Gap Length (px)',
-                    offset: 'Pattern Offset (px)',
+                    startWidthMultiplier: 'Start width multiplier',
+                    endWidthMultiplier: 'End width multiplier',
                   }[key] || key
-                : n.type === 'Simplify Path' && key === 'tolerance'
-                  ? 'Tolerance (px)'
-                  : n.type === 'Smooth Path'
-                    ? {
-                        factor: 'Factor',
-                        iterations: 'Iterations',
-                        keepEndpoints: 'Keep Endpoints',
-                      }[key] || key
-                    : n.type === 'Trim Path'
-                      ? { start: 'Start (0–1)', end: 'End (0–1)' }[key] || key
-                      : n.type === 'Set Path Start' && key === 'start'
-                        ? 'Start (0–1)'
-                        : n.type === 'Set Closure' && key === 'closed'
-                          ? 'Closed'
-                          : n.type === 'Roughen'
-                            ? {
-                                amount: 'Amount (px per axis)',
-                                seed: 'Seed',
-                                keepEndpoints: 'Keep Endpoints',
-                              }[key] || key
-                            : n.type === 'Resample Path' && key === 'count'
-                              ? 'Points per Contour'
-                              : n.type === 'Resample Path' && key === 'spacing'
-                                ? 'Maximum spacing (px)'
-                                : n.type === 'Wave Points'
-                                  ? {
-                                      amplitude: 'Amplitude (px)',
-                                      wavelength: 'Wavelength (px)',
-                                      phase: 'Phase (°)',
-                                      keepEndpoints: 'Keep Endpoints',
-                                    }[key] || key
-                                  : n.type === 'Taper' && key === 'amount'
-                                    ? 'Amount (%)'
-                                    : n.type === 'Bend Points' && key === 'angle'
-                                      ? 'Angle (°)'
-                                      : n.type === 'Twist Points' && key === 'angle'
+                : n.type === 'Dash Path'
+                  ? {
+                      dashLength: 'Dash Length (px)',
+                      gapLength: 'Gap Length (px)',
+                      offset: 'Pattern Offset (px)',
+                    }[key] || key
+                  : n.type === 'Simplify Path' && key === 'tolerance'
+                    ? 'Tolerance (px)'
+                    : n.type === 'Smooth Path'
+                      ? {
+                          factor: 'Factor',
+                          iterations: 'Iterations',
+                          keepEndpoints: 'Keep Endpoints',
+                        }[key] || key
+                      : n.type === 'Trim Path'
+                        ? { start: 'Start (0–1)', end: 'End (0–1)' }[key] || key
+                        : n.type === 'Set Path Start' && key === 'start'
+                          ? 'Start (0–1)'
+                          : n.type === 'Set Closure' && key === 'closed'
+                            ? 'Closed'
+                            : n.type === 'Roughen'
+                              ? {
+                                  amount: 'Amount (px per axis)',
+                                  seed: 'Seed',
+                                  keepEndpoints: 'Keep Endpoints',
+                                }[key] || key
+                              : n.type === 'Resample Path' && key === 'count'
+                                ? 'Points per Contour'
+                                : n.type === 'Resample Path' && key === 'spacing'
+                                  ? 'Maximum spacing (px)'
+                                  : n.type === 'Wave Points'
+                                    ? {
+                                        amplitude: 'Amplitude (px)',
+                                        wavelength: 'Wavelength (px)',
+                                        phase: 'Phase (°)',
+                                        keepEndpoints: 'Keep Endpoints',
+                                      }[key] || key
+                                    : n.type === 'Taper' && key === 'amount'
+                                      ? 'Amount (%)'
+                                      : n.type === 'Bend Points' && key === 'angle'
                                         ? 'Angle (°)'
-                                        : n.type === 'Pucker & Bloat'
-                                          ? {
-                                              amount: 'Amount (%)',
-                                              autoCenter: 'Automatic Center',
-                                              center: 'Center',
-                                            }[key] || key
-                                          : n.type === 'Subdivide Path' && key === 'segments'
-                                            ? 'Segments per Edge'
-                                            : n.type === 'Mirror'
-                                              ? {
-                                                  center: 'Axis Center',
-                                                  angle: 'Axis Angle (°)',
-                                                  keepOriginal: 'Keep Original',
-                                                }[key] || key
-                                              : key === 'center' &&
-                                                  [
-                                                    'Circle',
-                                                    'Ellipse',
-                                                    'Rectangle',
-                                                    'Polygon',
-                                                    'Star',
-                                                  ].includes(n.type)
-                                                ? 'Position'
-                                                : key.includes('.')
-                                                  ? key.split('.').at(-1)
-                                                  : key;
+                                        : n.type === 'Twist Points' && key === 'angle'
+                                          ? 'Angle (°)'
+                                          : n.type === 'Pucker & Bloat'
+                                            ? {
+                                                amount: 'Amount (%)',
+                                                autoCenter: 'Automatic Center',
+                                                center: 'Center',
+                                              }[key] || key
+                                            : n.type === 'Subdivide Path' && key === 'segments'
+                                              ? 'Segments per Edge'
+                                              : n.type === 'Mirror'
+                                                ? {
+                                                    center: 'Axis Center',
+                                                    angle: 'Axis Angle (°)',
+                                                    keepOriginal: 'Keep Original',
+                                                  }[key] || key
+                                                : key === 'center' &&
+                                                    [
+                                                      'Circle',
+                                                      'Ellipse',
+                                                      'Rectangle',
+                                                      'Polygon',
+                                                      'Star',
+                                                    ].includes(n.type)
+                                                  ? 'Position'
+                                                  : key.includes('.')
+                                                    ? key.split('.').at(-1)
+                                                    : key;
   if (n.type === 'Star') name = starParameterLabel(n.type, key);
   if (n.type === 'Keyer')
     name =
@@ -6576,6 +6589,8 @@ function nodeActions(n) {
   return `<details class="node-actions-menu"><summary aria-label="Actions for ${esc(nodeDisplayName(n))}">Actions</summary><div class="node-actions">${bypassControl(n, true)}${['Path', 'PaintedPath', 'Image'].includes(outputType(n)) && !['Output', 'Image Output'].includes(n.type) ? `<button class="mini" data-preview="${n.id}">Use as output</button>` : ''}<button class="mini" data-duplicate="${n.id}">Duplicate</button>${!['Output', 'Image Output'].includes(n.type) ? `<button class="mini danger" data-delete="${n.id}">Delete</button>` : ''}</div></details>`;
 }
 function expandedNodeBody(n, result) {
+  if (n.type === 'Tangent Path')
+    return `<div class="node-body">${tangentCircleControls(n, result)}${nodeActions(n)}</div>`;
   return `<div class="node-body">${operationControls(n)}${strokeControls(n)}${gradientControls(n)}${offsetControls(n)}${mirrorControls(n)}${cornerRoundControls(n)}${trimControls(n)}${setPathStartControls(n)}${setClosureControls(n)}${reversePathControls(n)}${subdivideControls(n)}${blendExpansionControls(n)}${expandStrokeControls(n)}${convertToPathControls(n)}${simplifyControls(n)}${puckerBloatControls(n)}${waveControls(n)}${taperControls(n)}${autoHandlesControls(n)}${bendControls(n)}${twistControls(n)}${polarControls(n)}${dashControls(n)}${resampleControls(n)}${roughenControls(n)}${smoothControls(n)}${radialControls(n)}${positionReferenceControls(n)}${transformControls(n)}${positionControllerControls(n)}${referenceControls(n, result)}${booleanInputNote(n)}${instancePointsControls(n)}${luminanceControls(n)}${n.type === 'Join Geometry' ? `${n.joinInputOrder.length >= 1024 ? '<p class="font-note">Input socket limit reached (1,024). Disconnect an unlocked additional input to free a socket.</p>' : ''}<p class="font-note">Connect paths; the last input adds a spare automatically (up to 1,024 sockets; 256 geometry groups). Bundle inputs without cutting or welding. Shared transforms and paint apply to all; overlapping transparent groups remain independently painted. Use Boolean Union to merge silhouettes.</p>` : ''}${repeaterControls(n)}${textControls(n)}${multiPathControls(n)}${editorParameters(
     n,
   )
@@ -6782,7 +6797,7 @@ function mountSelectionViewers(doc, l, n, results) {
 function inspectorMarkup(n, l, result, results, move, duplication) {
   return `${n ? `<h3 class="inspector-node-title">${esc(nodeDisplayName(n))}</h3><p class="inspector-node-type">Node · ${esc(nodeTypeLabel(n.type))} · ${outputType(n) || 'Scalar X/Y'}</p>` : ''}${sourceNavigationPanel()}${penDraft ? '<p role="status">Draft curve. Finish to edit its graph and properties; Cancel path discards it.</p><div inert>' : ''}${
     n
-      ? `${bypassControl(n)}${['Rectangle', 'Ellipse', 'Circle', 'Polygon', 'Star', 'Text'].includes(n.type) ? `<p class="font-note">Dimension handles edit selected ${esc(nodeTypeLabel(n.type))} output before downstream nodes. Position and its reference stay fixed.${n.type === 'Text' ? ' Font size changes glyph size, not a layout box width.' : ''}</p>` : ''}${operationControls(n)}${strokeControls(n)}${gradientControls(n)}${offsetControls(n)}${mirrorControls(n)}${cornerRoundControls(n)}${trimControls(n)}${setPathStartControls(n)}${setClosureControls(n)}${reversePathControls(n)}${subdivideControls(n)}${blendExpansionControls(n)}${expandStrokeControls(n)}${convertToPathControls(n)}${simplifyControls(n)}${puckerBloatControls(n)}${waveControls(n)}${taperControls(n)}${autoHandlesControls(n)}${bendControls(n)}${twistControls(n)}${polarControls(n)}${dashControls(n)}${resampleControls(n)}${roughenControls(n)}${smoothControls(n)}${radialControls(n)}${positionReferenceControls(n)}${transformControls(n)}${positionControllerControls(n)}${referenceControls(n, result)}${booleanInputNote(n)}${instancePointsControls(n)}${luminanceControls(n)}${n.type === 'Join Geometry' ? `${n.joinInputOrder.length >= 1024 ? '<p class="font-note">Input socket limit reached (1,024). Disconnect an unlocked additional input to free a socket.</p>' : ''}<p class="font-note">Connect paths; the last input adds a spare automatically (up to 1,024 sockets; 256 geometry groups). Bundle inputs without cutting or welding. Shared transforms and paint apply to all; overlapping transparent groups remain independently painted. Use Boolean Union to merge silhouettes.</p>` : ''}${repeaterControls(n)}${characterControls(n)}${textControls(n)}${multiPathControls(n)}${['Curve', 'Multi Path'].includes(n.type) ? ownedPointFields(n) : n.type === 'Path Remap' ? remapFields(n, result, true) : ''}${editorParameters(
+      ? `${bypassControl(n)}${n.type === 'Tangent Path' ? tangentCircleControls(n, result, true) : ''}${['Rectangle', 'Ellipse', 'Circle', 'Polygon', 'Star', 'Text'].includes(n.type) ? `<p class="font-note">Dimension handles edit selected ${esc(nodeTypeLabel(n.type))} output before downstream nodes. Position and its reference stay fixed.${n.type === 'Text' ? ' Font size changes glyph size, not a layout box width.' : ''}</p>` : ''}${operationControls(n)}${strokeControls(n)}${gradientControls(n)}${offsetControls(n)}${mirrorControls(n)}${cornerRoundControls(n)}${trimControls(n)}${setPathStartControls(n)}${setClosureControls(n)}${reversePathControls(n)}${subdivideControls(n)}${blendExpansionControls(n)}${expandStrokeControls(n)}${convertToPathControls(n)}${simplifyControls(n)}${puckerBloatControls(n)}${waveControls(n)}${taperControls(n)}${autoHandlesControls(n)}${bendControls(n)}${twistControls(n)}${polarControls(n)}${dashControls(n)}${resampleControls(n)}${roughenControls(n)}${smoothControls(n)}${radialControls(n)}${positionReferenceControls(n)}${transformControls(n)}${positionControllerControls(n)}${referenceControls(n, result)}${booleanInputNote(n)}${instancePointsControls(n)}${luminanceControls(n)}${n.type === 'Join Geometry' ? `${n.joinInputOrder.length >= 1024 ? '<p class="font-note">Input socket limit reached (1,024). Disconnect an unlocked additional input to free a socket.</p>' : ''}<p class="font-note">Connect paths; the last input adds a spare automatically (up to 1,024 sockets; 256 geometry groups). Bundle inputs without cutting or welding. Shared transforms and paint apply to all; overlapping transparent groups remain independently painted. Use Boolean Union to merge silhouettes.</p>` : ''}${repeaterControls(n)}${characterControls(n)}${textControls(n)}${multiPathControls(n)}${['Curve', 'Multi Path'].includes(n.type) ? ownedPointFields(n) : n.type === 'Path Remap' ? remapFields(n, result, true) : ''}${editorParameters(
           n,
         )
           .filter(
@@ -8219,6 +8234,202 @@ function directPointContext(n, doc = displayDocument()) {
   const result = directSelectionSource(doc, current().id, { sourceId: n.id, fonts });
   return tool === 'pen' && !result.supported ? null : result;
 }
+const tangentCircleSelection = new Map();
+
+function tangentSelectionKey(node) {
+  return current().id + ':' + node.id;
+}
+
+function selectedTangentCircle(node) {
+  const id = tangentCircleSelection.get(tangentSelectionKey(node));
+  return node.tangentCircleIds.includes(id) ? id : node.tangentCircleIds[0];
+}
+
+function chooseTangentCircle(node, id) {
+  if (!node.tangentCircleIds.includes(id)) return;
+  tangentCircleSelection.set(tangentSelectionKey(node), id);
+  if (selected !== node.id || artworkTarget) {
+    selected = node.id;
+    selection = new Set([node.id]);
+    artworkTarget = null;
+    artworkSelection = new Set();
+    render();
+    return;
+  }
+  for (const panel of app.querySelectorAll('[data-tangent-node]')) {
+    if (panel.dataset.tangentNode !== node.id) continue;
+    for (const row of panel.querySelectorAll('[data-tangent-row]')) {
+      const active = row.dataset.tangentRow === id;
+      row.querySelector('[data-tangent-select]').setAttribute('aria-pressed', String(active));
+      if (active) row.open = true;
+    }
+  }
+  updateCanvas(true);
+}
+
+function tangentCircleControls(node, result, inspector = false) {
+  return tangentCirclePanel(node, {
+    selectedId: selectedTangentCircle(node),
+    locked: current().locked,
+    inspector,
+    result,
+    field,
+    esc,
+  });
+}
+
+function tangentPanelTarget(element) {
+  const id = element.closest('[data-tangent-node]')?.dataset.tangentNode;
+  return current().nodes.find((item) => item.id === id && item.type === 'Tangent Path');
+}
+
+app.addEventListener('click', (event) => {
+  const control = event.target.closest('[data-tangent-select],[data-tangent-action]');
+  if (!control) return;
+  const node = tangentPanelTarget(control);
+  if (!node) return;
+  event.preventDefault();
+  if (control.dataset.tangentSelect) {
+    chooseTangentCircle(node, control.dataset.tangentSelect);
+    return;
+  }
+  if (current().locked || control.disabled) return;
+  const { tangentAction: action, tangentId: circleId } = control.dataset;
+  let type = action + '-tangent-circle';
+  let payload = { nodeId: node.id, circleId };
+  if (action === 'up' || action === 'down') {
+    const circleIds = [...node.tangentCircleIds];
+    const index = circleIds.indexOf(circleId);
+    const destination = index + (action === 'up' ? -1 : 1);
+    if (index < 0 || destination < 0 || destination >= circleIds.length) return;
+    circleIds.splice(index, 1);
+    circleIds.splice(destination, 0, circleId);
+    type = 'reorder-tangent-circles';
+    payload = { nodeId: node.id, circleIds };
+  }
+  const result = commandChange(type, payload, undefined, true);
+  if (result?.circleId) {
+    const changed = current().nodes.find((item) => item.id === node.id);
+    if (changed) chooseTangentCircle(changed, result.circleId);
+  }
+});
+
+let tangentRowDrag = null;
+app.addEventListener('dragstart', (event) => {
+  const grip = event.target.closest('[data-tangent-grip]');
+  const node = grip && tangentPanelTarget(grip);
+  if (!node || current().locked) return;
+  const circleId = grip.closest('[data-tangent-row]').dataset.tangentRow;
+  tangentRowDrag = { layerId: current().id, nodeId: node.id, circleId };
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', circleId);
+});
+app.addEventListener('dragend', () => {
+  tangentRowDrag = null;
+  app
+    .querySelectorAll('[data-tangent-drop]')
+    .forEach((row) => row.removeAttribute('data-tangent-drop'));
+});
+function tangentRowDrop(event) {
+  const row = event.target.closest('[data-tangent-row]');
+  const node = row && tangentPanelTarget(row);
+  if (
+    !node ||
+    !tangentRowDrag ||
+    tangentRowDrag.nodeId !== node.id ||
+    tangentRowDrag.layerId !== current().id ||
+    current().locked
+  )
+    return null;
+  const targetId = row.dataset.tangentRow;
+  if (targetId === tangentRowDrag.circleId) return null;
+  const rect = row.querySelector('summary').getBoundingClientRect();
+  return { row, node, targetId, after: event.clientY > rect.top + rect.height / 2 };
+}
+app.addEventListener('dragover', (event) => {
+  const drop = tangentRowDrop(event);
+  app
+    .querySelectorAll('[data-tangent-drop]')
+    .forEach((row) => row.removeAttribute('data-tangent-drop'));
+  if (!drop) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  drop.row.dataset.tangentDrop = drop.after ? 'after' : 'before';
+});
+app.addEventListener('drop', (event) => {
+  const drop = tangentRowDrop(event);
+  if (!drop) return;
+  event.preventDefault();
+  const circleIds = drop.node.tangentCircleIds.filter((id) => id !== tangentRowDrag.circleId);
+  const index = circleIds.indexOf(drop.targetId);
+  circleIds.splice(index + (drop.after ? 1 : 0), 0, tangentRowDrag.circleId);
+  tangentRowDrag = null;
+  commandChange('reorder-tangent-circles', { nodeId: drop.node.id, circleIds });
+});
+
+function beginTangentCircleDrag(event, handle, stage) {
+  const active = selectedNode();
+  if (active?.type !== 'Tangent Path' || active.id !== handle.dataset.tangentNodeId) return;
+  const { tangentId: id, tangentHandle: kind } = handle.dataset;
+  stage.focus({ preventScroll: true });
+  const node = selectedNode();
+  if (node?.id !== active.id || !node.tangentCircleIds.includes(id)) return;
+  chooseTangentCircle(node, id);
+  const key = tangentCircleKey(id, kind);
+  const q = node.params[key];
+  if (current().locked || q.locked || q.source || q.expression) return;
+  const rows = tangentCanvasRows(node, renderEvaluation);
+  const row = rows.find((item) => item.id === id);
+  if (!row) return;
+  drag = {
+    type: 'tangent-circle',
+    pointerId: event.pointerId,
+    capture: stage,
+    start: canvasPoint(event),
+    startClient: [event.clientX, event.clientY],
+    target: { kind: 'parameter', layerId: current().id, nodeId: node.id, key },
+    row,
+    others: rows.filter((item) => item.evaluated && item.id !== id),
+    kind,
+  };
+  stage.setPointerCapture?.(event.pointerId);
+}
+
+function moveTangentCircle(event) {
+  const d = drag;
+  if (
+    !d.gesture &&
+    Math.hypot(event.clientX - d.startClient[0], event.clientY - d.startClient[1]) < 2
+  )
+    return;
+  const position = canvasPoint(event);
+  const { row } = d;
+  const tolerance = 6 / canvasScale();
+  const snap = guideSettings(history.doc).snap && !event.altKey;
+  let value;
+  d.snapGuide = null;
+  if (d.kind === 'center') {
+    const proposed = row.center.map(
+      (coordinate, axis) => coordinate + position[axis] - d.start[axis],
+    );
+    const result = snap
+      ? snapTangentCircleCenter(proposed, row, d.others, tolerance)
+      : { center: proposed };
+    d.snapGuide = result.guide;
+    value = result.center;
+  } else {
+    const fromCenter = (point) => Math.hypot(point[0] - row.center[0], point[1] - row.center[1]);
+    const proposed = row.radius + fromCenter(position) - fromCenter(d.start);
+    if (!(proposed > 0)) return;
+    const result = snap
+      ? snapTangentCircleRadius(proposed, row, d.others, tolerance)
+      : { radius: proposed };
+    d.snapGuide = result.guide;
+    value = result.radius;
+  }
+  if (updateCanvasGesture(d.target, { value })) updateCanvas(true);
+}
+
 function canvasOverlay(n, result) {
   if (canvasTextEdit) return canvasTextOverlay(result);
   if (characterEdit) return characterOverlay(result);
@@ -8242,6 +8453,18 @@ function canvasOverlay(n, result) {
     );
   }
   if (!n || !layerShown(current()) || n.bypassed) return '';
+  if (n.type === 'Tangent Path') {
+    const doc = displayDocument();
+    return tangentCanvasOverlay(n, result, {
+      selectedId: selectedTangentCircle(n),
+      scale: canvasScale(),
+      locked: current().locked,
+      width: doc.width,
+      height: doc.height,
+      snap: drag?.type === 'tangent-circle' ? drag.snapGuide : null,
+      esc,
+    });
+  }
   let path;
   try {
     const direct = directPointContext(n);
@@ -14641,7 +14864,9 @@ app.addEventListener('change', async (e) => {
             q.type === 'Boolean'
               ? el.matches('[data-mask-luminance]')
                 ? el.value === 'luminance'
-                : el.checked
+                : el.matches('[data-tangent-wrap]')
+                  ? el.value === 'cw'
+                  : el.checked
               : Number(el.value) / Number(el.dataset.valueFactor || 1);
           if (
             q.type !== 'Boolean' &&
@@ -16062,6 +16287,12 @@ app.addEventListener('pointerdown', (e) => {
     return;
   }
   if (!stage || wiring) return;
+  const tangentHandle = e.target.closest('[data-tangent-handle]');
+  if (tangentHandle && e.button === 0) {
+    e.preventDefault();
+    beginTangentCircleDrag(e, tangentHandle, stage);
+    return;
+  }
   if (
     tool === 'direct' &&
     e.button === 0 &&
@@ -16855,6 +17086,10 @@ function movePointer(e) {
     return;
   }
   if (!drag || (drag.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+  if (drag.type === 'tangent-circle') {
+    moveTangentCircle(e);
+    return;
+  }
   if (drag.type === 'repeater-angle') {
     moveRepeaterAngle(e);
     return;

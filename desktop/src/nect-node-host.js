@@ -1,4 +1,5 @@
 import { joinSlotsProtocol } from './join-slots-protocol.js';
+import { tangentCirclesProtocol } from './tangent-circles-protocol.js';
 import { booleanSlotsProtocol } from './boolean-slots-protocol.js';
 import { transformModeProtocol } from './transform-mode-protocol.js';
 import { isColor, isVector2 } from './node-value-validation.js';
@@ -12,6 +13,7 @@ export const nectNodeHost = Object.freeze({
   shapeProtocols: new Map([
     ['nect.join-slots', joinSlotsProtocol],
     ['nect.boolean-slots', booleanSlotsProtocol],
+    ['nect.tangent-circles', tangentCirclesProtocol],
     ['nect.transform-mode', transformModeProtocol],
   ]),
   types: new Map([
