@@ -65,6 +65,26 @@ function strokePadding(value, scale = 1) {
         (stroke.join === 'miter' ? Math.max(1, stroke.miterLimit || 4) : 1)
     : 0;
 }
+export function maskPaintRegion(source, bounds, feather, imageMask = false) {
+  const pad = 2 + strokePadding(source) + 4 * feather,
+    region = [
+      bounds[0][0] - pad,
+      bounds[1][0] - pad,
+      Math.max(1, bounds[0][2] - bounds[0][0] + 2 * pad),
+      Math.max(1, bounds[1][2] - bounds[1][0] + 2 * pad),
+    ];
+  if (!region.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e9))
+    throw Error('Mask paint bounds exceed the supported range');
+  if (
+    (feather > 0 || imageMask) &&
+    (region[2] > 8192 || region[3] > 8192 || region[2] * region[3] > 16_000_000)
+  )
+    throw Error(
+      'Filtered mask region exceeds 8192 units per side or 16 million square document units',
+    );
+  return region;
+}
+
 export function maskAppearance(
   source,
   shape,
@@ -96,23 +116,8 @@ export function maskAppearance(
     throw Error('Mask shape exceeds 256 contours or 10000 points');
   if (!imageMask && shape.contours.some((c) => !c.closed))
     throw Error('Mask shape requires closed contours');
-  const group = paintedGroup([source], { prefix }),
-    pad = 2 + strokePadding(source) + 4 * feather,
-    region = [
-      bounds[0][0] - pad,
-      bounds[1][0] - pad,
-      Math.max(1, bounds[0][2] - bounds[0][0] + 2 * pad),
-      Math.max(1, bounds[1][2] - bounds[1][0] + 2 * pad),
-    ];
-  if (!region.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e9))
-    throw Error('Mask paint bounds exceed the supported range');
-  if (
-    (feather > 0 || imageMask) &&
-    (region[2] > 8192 || region[3] > 8192 || region[2] * region[3] > 16_000_000)
-  )
-    throw Error(
-      'Filtered mask region exceeds 8192 units per side or 16 million square document units',
-    );
+  const region = maskPaintRegion(source, bounds, feather, imageMask);
+  const group = paintedGroup([source], { prefix });
   group.mask = {
     shape: imageMask ? structuredClone(shape) : { contours: structuredClone(shape.contours) },
     invert,

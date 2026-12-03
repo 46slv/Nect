@@ -107,6 +107,7 @@ import { imageAssetFor, keyerSettings, MAX_ACTIVE_KEYERS } from './image-keyer.j
 import { MAX_ACTIVE_IMAGE_DITHERS } from './image-dither.js';
 import {
   maskFeather,
+  maskPaintRegion,
   featherMaskSVG,
   imageAlphaMaskSVG,
   MASK_FEATHER_SCHEMA_VERSION,
@@ -9215,8 +9216,9 @@ export class CommandSession {
         candidate,
       );
       for (const mask of checkedMasks) {
+        let feather;
         try {
-          const feather = maskFeather(evaluation.parameterValue(mask.id, 'feather'));
+          feather = maskFeather(evaluation.parameterValue(mask.id, 'feather'));
           evaluation.parameterValue(mask.id, 'luminance');
           if (
             !mask.bypassed &&
@@ -9226,7 +9228,20 @@ export class CommandSession {
           )
             evaluation.run(mask.id);
         } catch (error) {
-          if (!isMissingReferenceTarget(error) && !isTangentPathUnavailable(error)) throw error;
+          if (isMissingReferenceTarget(error)) continue;
+          if (!isTangentPathUnavailable(error)) throw error;
+          // An invalid mask outline may be edited, but positive feather still has
+          // to fit the region from the independently evaluated painted source.
+          if (!(feather > 0)) continue;
+          let source;
+          try {
+            source = evaluation.parameterValue(mask.id, 'path');
+          } catch (sourceError) {
+            if (isMissingReferenceTarget(sourceError) || isTangentPathUnavailable(sourceError))
+              continue;
+            throw sourceError;
+          }
+          if (source) maskPaintRegion(source, pathBounds(source), feather);
         }
       }
     }

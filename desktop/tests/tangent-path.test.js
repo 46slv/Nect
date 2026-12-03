@@ -207,8 +207,11 @@ test('blurred Mask allows a diagnosed Tangent Path intermediate and its repair',
   document.schemaVersion = 35;
   const layer = document.layers[0];
   const mask = node('Mask');
+  const rectangle = node('Rectangle');
+  rectangle.params.size.value = [3000, 3000];
   const fill = layer.nodes.find((item) => item.type === 'Fill');
-  layer.nodes.push(mask);
+  layer.nodes.push(rectangle, mask);
+  connect(layer, rectangle.id, fill.id, 'path');
   connect(layer, fill.id, mask.id, 'path');
   connect(layer, nodeId, mask.id, 'mask');
   connect(layer, mask.id, layer.output, 'path');
@@ -222,6 +225,11 @@ test('blurred Mask allows a diagnosed Tangent Path intermediate and its repair',
   const invalid = session.snapshot();
   assert.equal(evaluate(invalid.layers[0], {}, {}, invalid).errorCode, 'TANGENT_PATH_NO_TANGENT');
   assert.doesNotThrow(() => deserialize(serialize(invalid)));
+  assert.throws(
+    () => send(session, 'set-parameter', { layerId, nodeId: mask.id, key: 'feather', value: 256 }),
+    /Filtered mask region/,
+  );
+  assert.deepEqual(session.snapshot(), invalid);
   send(session, 'set-parameter', { ...target, key: center, value: [650, 250] });
   const valid = session.snapshot();
   assert.equal(evaluate(valid.layers[0], {}, {}, valid).error, null);
