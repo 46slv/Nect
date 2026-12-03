@@ -98,6 +98,8 @@ function documentFor(project, compositionId, cloneDocument) {
   });
 }
 
+export { documentFor as compositionDocumentFromProject };
+
 function projectWithDocument(project, compositionId, document, adapters) {
   const { width, height, layers, editor, ...shared } = document;
   shared.schemaVersion = Math.max(project.schemaVersion, shared.schemaVersion);
