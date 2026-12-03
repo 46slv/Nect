@@ -46,14 +46,18 @@ try {
   );
   await page.locator('[data-action="undo"]').click();
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), setup.before);
-  const refusal = await page.evaluate((state) => {
+  const refusal = await page.evaluate((oldRevision) => {
     try {
-      window.nect.dispatch({ ...state, type: 'redo' });
+      window.nect.dispatch({
+        ...window.nect.commandState,
+        expectedRevision: oldRevision,
+        type: 'redo',
+      });
       return null;
     } catch (e) {
       return e.message;
     }
-  }, setup.state);
+  }, setup.state.expectedRevision);
   assert.match(refusal, /STALE_REVISION/);
   await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'redo' }));
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), setup.expected);
@@ -93,11 +97,13 @@ try {
     await expressionButton.getAttribute('aria-label'),
     /Expression and parameter references/,
   );
-  page.once('dialog', (dialog) => dialog.accept('20 * 9'));
   await openGraphControl(field().locator('[data-fx]'));
   await field().locator('[data-fx]').click();
+  await page.getByRole('combobox', { name: 'Parameter expression' }).fill('20 * 9');
+  await page.locator('dialog[open] [data-confirm]').click();
   assert.equal(await field().locator('[data-expression]').inputValue(), '20 * 9');
   const expressed = await page.evaluate(() => window.nect.snapshot());
+  await field().locator('.parameter-expression > summary').click();
   await field().locator('[data-expression]').fill('1 / 0');
   await field().locator('[data-expression]').dispatchEvent('change');
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), expressed);
@@ -149,6 +155,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.nect.snapshot()), beforeBypass);
   await page.locator('#add-node').selectOption('Rectangle');
   const created = (await page.evaluate(() => window.nect.snapshot())).layers[0].nodes.at(-1);
+  await openGraphControl(page.locator(`.graph [data-preview="${created.id}"]`));
   await page.locator(`.graph [data-preview="${created.id}"]`).click();
   const preview = await page.evaluate(() => window.nect.snapshot());
   assert.equal(preview.layers[0].nodes.at(-1).params.path.source, created.id);

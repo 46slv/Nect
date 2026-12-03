@@ -57,8 +57,6 @@ if (spare) {
   join.joinInputOrder[2] = 'input_spare';
 }
 const sample = serialize(doc);
-await writeFile('examples/composition-parts-alpha.json', sample);
-await writeFile('examples/composition-parts-alpha.svg', exportSVG(doc));
 const root = resolve('dist'),
   config = JSON.parse(await readFile('src-tauri/tauri.conf.json', 'utf8'));
 const server = createServer(async (req, res) => {
@@ -259,10 +257,15 @@ try {
       png: canvas.toDataURL('image/png').split(',')[1],
     };
   }, svg);
-  assert.deepEqual(
-    raster.pixels.map((p) => p[3]),
-    [0, 128, 0, 128, 192],
-  );
+  for (const index of [0, 2]) assert.deepEqual(raster.pixels[index], [0, 0, 0, 0]);
+  for (const [index, alpha] of [
+    [1, 128],
+    [3, 128],
+    [4, 192],
+  ]) {
+    assert.deepEqual(raster.pixels[index].slice(0, 3), [255, 0, 0]);
+    assert.ok(Math.abs(raster.pixels[index][3] - alpha) <= 1, 'alpha rounds within one byte');
+  }
   await mkdir('test-results/composition-reference', { recursive: true });
   await writeFile(
     'test-results/composition-reference/alpha.png',
