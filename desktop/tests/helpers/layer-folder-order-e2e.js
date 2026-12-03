@@ -198,6 +198,7 @@ export async function verifyFolderBlockOrder(page) {
   assert.equal(await orderButton('backward').isEnabled(), true);
   if ((await folder().locator('[data-folder-toggle]').getAttribute('aria-expanded')) === 'false')
     await folder().locator('[data-folder-toggle]').click();
+  await page.locator(`[data-layer="${ids[1]}"] .layer-menu > summary`).click();
   await page.locator(`[data-layer-lock="${ids[1]}"]`).click();
   assert.equal(await orderButton('forward').isDisabled(), true);
   assert.equal(await orderButton('backward').isDisabled(), true);

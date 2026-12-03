@@ -1,13 +1,12 @@
 # Graph-pan joystick (REQ-285)
 
-Replaces the four-button toolbar pad with a view-only joystick fixed to the
-node-graph body's lower-right corner. The scrollbars remain. The control is a
-sibling of the scrolling viewport, so graph scroll/zoom never moves it.
+The view-only joystick has a dedicated spot in the node-graph toolbar, next to
+the graph controls disclosure. Graph scroll and zoom do not move it.
 
 ## Input and defaults
 
-- Default outer disc: 80 CSS px; recessed knob: 50% of the disc; radial knob
-  travel: 22.5% of disc diameter (18 px at the default size).
+- Outer disc: 28 CSS px. The recessed knob spans 50% of the disc and moves
+  within a radius of 22.5% of the disc diameter.
 - The outer disc is translucent; the knob stays opaque and visibly inset.
 - Pointer Events support mouse and touch, including diagonal travel. The whole
   disc is a hit target. The knob is bounded radially, not independently per axis.
@@ -48,14 +47,9 @@ controller before replacing its host; document replacement cannot retain its loo
 
 ## Compact layout
 
-The disc scales down from 80 px to fit the actual scrollable graph body with 8 px
-clearance on each side of that area, accounting for native scrollbars. A 60 px
-high scrollable body gives a 44 px disc. In an exceptionally short body the disc
-continues to shrink rather than covering a toolbar or forcing unrelated panel
-layout changes; a 44 px touch target cannot fit below that height. Expand the
-graph panel for a larger target. A completely collapsed viewport hides and stops
-the control until there is usable space again. The Overview shifts beside the disc in short
-panels and keeps its original top-right position when enough height is available.
+The toolbar keeps the disc above the graph viewport. Cards, fields, ports,
+Overview and native scrollbars keep their own space. A viewport with zero area
+hides and stops the control until there is usable space again.
 
 ## Verification and limits
 
@@ -83,17 +77,17 @@ claim touch-device/native acceptance. No scrollbar-removal decision is made.
 Additional Chromium acceptance on 2026-10-22 confirmed left/up/diagonal motion,
 release recentering and no subsequent movement, and preservation of an unfinished
 numeric field's value and focus. The saved project was byte-identical before and
-after navigation, draft cancellation and panel resizing. A 60 px graph body kept
-a 44 px disc beside a non-overlapping Overview; expanding restored the 80 px disc.
+after navigation, draft cancellation and panel resizing. The October test used
+the earlier graph-body placement.
 This does not establish real-touch or native WebView2 acceptance, or manual
 coverage of every zoom level and cancellation path.
 
 1. Open a graph with several nodes, select one, and keep its coordinates visible.
    Pan away from the top/left origin using native scrollbars or Space/middle drag.
-2. Drag the lower-right knob right, up and diagonally. The visible nodes must move
-   in exactly that screen direction continuously; knob travel stays inside the
-   disc. Test at 5%, 100% and 200% graph zoom. Return toward the origin and confirm
-   the existing top/left clamp instead of a node-coordinate change.
+2. Drag the toolbar knob right, up and diagonally. The viewport follows the tilt
+   and the nodes move in the opposite direction. Test at 5%, 100% and 200% graph
+   zoom. Return toward the origin and confirm top/left clamping and stable node
+   positions.
 3. Release outside the disc, cancel a touch, switch windows/tabs and refocus.
    Motion must stop immediately and the knob must center. Reoperate successfully.
    Tab to the control, hold two arrows, release one, then Escape; verify direction
@@ -102,8 +96,8 @@ coverage of every zoom level and cancellation path.
    focus and document must remain unchanged. Try while renaming, composing IME,
    a menu/picker is open and during a node/wire drag. Those inputs retain ownership.
 5. Open Overview; resize the graph panel down and back up. Neither Overview nor
-   scrollbars should be covered. Scroll/zoom the graph and confirm the control
-   remains at the body's lower-right. Wheel, direct pan and Overview still work.
+   scrollbars should be covered. Scroll or zoom the graph and confirm the control
+   remains in the toolbar. Wheel, direct pan and Overview remain available.
 6. Make two edits and Undo one; pan with mouse and touch. Dirty state, selection,
    coordinates, wires, Undo and the retained Redo must be unchanged. Switch the
    composition or load another document while moving; no old motion may survive.

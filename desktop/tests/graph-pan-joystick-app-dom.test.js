@@ -157,7 +157,7 @@ test('shipped joystick preserves exact document/history and isolates editing thr
   const baseline = saved();
   const invariant = () => assert.equal(saved(), baseline);
   const stick = () => $('.graph-pan-joystick');
-  assert.equal(stick().parentElement, $('.graph-body'));
+  assert.equal(stick().parentElement, $('.graph-toolbar'));
   assert.equal($('.graph-scroll').contains(stick()), false);
   assert.equal($('.graph-pan-pad'), null);
   flush();
@@ -208,7 +208,7 @@ test('shipped joystick preserves exact document/history and isolates editing thr
   invariant();
   // Fractional intent accumulates despite rounded browser scroll offsets.
   viewport.scrollLeft = 500;
-  fire(element, 'pointerdown', 643, 240);
+  fire(element, 'pointerdown', 640 + (3 * parseFloat(element.style.width)) / 80, 240);
   flush(0);
   for (let i = 1; i <= 60; i++) flush((i * 1000) / 60);
   fire(document, 'pointerup');

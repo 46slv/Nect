@@ -5,14 +5,19 @@ import fs from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { document as makeDoc, serialize } from '../src/core.js';
 test('graph overview navigation is view-only, measured, guarded and cancellable', async () => {
-  let resize;
+  const observers = new Set();
+  const resize = () => [...observers].forEach((callback) => callback());
   const win = new Window({ url: 'http://localhost:5173' });
   win.ResizeObserver = class {
     constructor(fn) {
-      resize = fn;
+      this.callback = fn;
     }
-    observe() {}
-    disconnect() {}
+    observe() {
+      observers.add(this.callback);
+    }
+    disconnect() {
+      observers.delete(this.callback);
+    }
   };
   win.document.body.innerHTML = '<div id="app"></div>';
   let pending = [];

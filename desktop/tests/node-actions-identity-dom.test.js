@@ -5,7 +5,7 @@ import { Window } from 'happy-dom';
 import { blankDocument, node, connect, serialize } from '../src/core.js';
 
 // Synthetic DOM integration; actual viewport evidence is captured separately.
-test('node actions lead expanded settings and Inspector identifies the current node first', async (t) => {
+test('node actions remain available and Inspector identifies the current node first', async (t) => {
   const win = new Window({ url: 'http://localhost:5173' });
   win.document.body.innerHTML = '<div id="app"></div>';
   for (const key of ['window', 'document', 'HTMLElement', 'MutationObserver'])
@@ -69,36 +69,44 @@ test('node actions lead expanded settings and Inspector identifies the current n
   };
   const identity = (name, type) => {
     const body = q('.inspector-body');
-    assert.equal(body.firstElementChild, q('.inspector-node-title'));
+    assert.ok(body.firstElementChild === q('.inspector-node-title'));
     assert.equal(body.firstElementChild.textContent, name);
-    assert.equal(body.children[1], q('.inspector-node-type'));
+    assert.ok(body.children[1] === q('.inspector-node-type'));
     assert.match(body.children[1].textContent, new RegExp(type));
-    assert.equal(body.children[2], q('.viewer-assignment'));
-    assert.equal(body.children[3], q('.source-navigation'));
+    assert.ok(body.children[2] === q('.viewer-assignment'));
+    assert.ok(body.children[3] === q('.source-navigation'));
     assert.equal(body.querySelectorAll('.inspector-node-title').length, 1);
   };
-  await t.test('one action row before controls; passive render and selection never author', () => {
-    reset();
-    const before = snapshot(),
-      state = api.state();
-    api.select(repeat.id);
-    identity(repeat.name, 'Geometry Repeater');
-    const body = card().querySelector('.node-body');
-    assert.equal(body.firstElementChild.className, 'node-actions');
-    assert.deepEqual(
-      [...body.firstElementChild.children].map((b) => b.textContent),
-      ['Use as output', 'Duplicate', 'Delete'],
-    );
-    for (const attr of ['preview', 'duplicate', 'delete'])
-      assert.equal(card().querySelectorAll(`[data-${attr}]`).length, 1);
-    assert.equal(card().querySelectorAll('.node-actions').length, 1);
-    assert.equal(snapshot(), before);
-    assert.deepEqual(api.state(), state);
-  });
+  await t.test(
+    'one closed action disclosure follows editor controls without authoring a change',
+    () => {
+      reset();
+      const before = snapshot(),
+        state = api.state();
+      api.select(repeat.id);
+      identity(repeat.name, 'Geometry Repeater');
+      const body = card().querySelector('.node-body');
+      const disclosure = body.querySelector('.node-actions-menu');
+      assert.ok(disclosure.parentElement === body);
+      assert.ok(body.firstElementChild !== disclosure);
+      assert.equal(disclosure.open, false);
+      assert.equal(disclosure.firstElementChild.textContent, 'Actions');
+      assert.deepEqual(
+        [...disclosure.querySelector('.node-actions').children].map((b) => b.textContent),
+        ['Bypass', 'Use as output', 'Duplicate', 'Delete'],
+      );
+      for (const attr of ['bypass', 'preview', 'duplicate', 'delete'])
+        assert.equal(card().querySelectorAll(`[data-${attr}]`).length, 1);
+      assert.equal(card().querySelectorAll('.node-actions').length, 1);
+      assert.equal(snapshot(), before);
+      assert.deepEqual(api.state(), state);
+    },
+  );
   await t.test('moved Use as output keeps its command and one Undo', () => {
     reset();
     const before = snapshot(),
       past = api.state().past;
+    card().querySelector('.node-actions-menu').open = true;
     card().querySelector('[data-preview]').click();
     const target = nodes().find((n) => n.id === output.id).params.path.source;
     // Existing preview-node may insert paint for a bare geometry output.
@@ -115,6 +123,7 @@ test('node actions lead expanded settings and Inspector identifies the current n
       reset();
       const before = snapshot(),
         past = api.state().past;
+      card().querySelector('.node-actions-menu').open = true;
       card().querySelector(`[data-${action}]`).click();
       assert.equal(nodes().length, layer.nodes.length + (action === 'duplicate' ? 1 : -1));
       assert.equal(api.state().past, past + 1);
@@ -128,8 +137,8 @@ test('node actions lead expanded settings and Inspector identifies the current n
     reset();
     const before = snapshot();
     card().querySelector('[data-collapse]').click();
-    assert.equal(card().querySelector('.node-actions'), null);
-    assert.ok(card().querySelector('.compact-body'));
+    const compact = card().querySelector('.compact-body');
+    assert.ok(compact && !compact.querySelector('.node-actions'));
     for (const attr of ['duplicate', 'delete']) {
       const button = card().querySelector(`[data-${attr}]`);
       assert.equal(card().querySelectorAll(`[data-${attr}]`).length, 1);

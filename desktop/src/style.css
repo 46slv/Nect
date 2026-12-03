@@ -1986,12 +1986,9 @@ input[data-scrub-step].scrubbing {
   flex: 0 1 140px;
 }
 .graph-pan-joystick {
-  position: absolute;
-  z-index: 26;
-  right: 24px;
-  bottom: 24px;
-  width: 80px;
-  height: 80px;
+  flex: none;
+  width: 28px;
+  height: 28px;
   min-width: 0;
   padding: 0;
   display: grid;
@@ -4876,6 +4873,42 @@ input[data-color-scrub-step] {
   max-width: calc(var(--stage-width, 100%) - 24px);
   pointer-events: none;
 }
+.canvas-selection-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.canvas-hint-target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-move-details {
+  flex: none;
+  border: 0;
+  padding: 0;
+  pointer-events: auto;
+}
+.canvas-move-details > summary {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+.canvas-move-details > p {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: calc(100% + 5px);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 76px));
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-popover);
+  box-shadow: 0 2px 6px #26374722;
+}
 .boundary-graph-extras,
 .boundary-canvas-extras {
   display: flex;
@@ -5137,6 +5170,9 @@ input[data-color-scrub-step] {
   background: #f5f8f9;
   box-shadow: 0 1px 5px #3049571c;
   z-index: 4;
+}
+#app > header:has(.command-menu[open]) {
+  z-index: 35;
 }
 .canvas-wrap {
   background: #dce4e9;

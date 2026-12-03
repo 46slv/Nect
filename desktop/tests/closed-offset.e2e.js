@@ -78,6 +78,7 @@ try {
     assert.equal(await saved(), before);
   }
   const before = await saved();
+  await field(ids.o, 'path').locator('.field-source-picker > summary').click();
   await field(ids.o, 'path').locator('select').selectOption(ids.curve);
   assert.equal(await saved(), before);
   assert.match(await page.locator('.status .message').innerText(), /closed/);
@@ -176,11 +177,11 @@ try {
       ctx.getImageData(120, 90, 1, 1),
     ].map((x) => [...x.data]);
   }, svg);
-  assert.deepEqual(pixels, [
-    [255, 0, 0, 128],
-    [0, 0, 0, 0],
-    [255, 0, 0, 128],
-  ]);
+  assert.deepEqual(pixels[1], [0, 0, 0, 0]);
+  for (const pixel of [pixels[0], pixels[2]]) {
+    assert.deepEqual(pixel.slice(0, 3), [255, 0, 0]);
+    assert.ok(pixel[3] >= 127 && pixel[3] <= 128, 'half opacity rounds to an adjacent byte');
+  }
   await write('-30');
   assert.equal(await page.evaluate(() => window.nect.evaluate().path.contours.length), 0);
   await write('0');

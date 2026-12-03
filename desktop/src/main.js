@@ -37,7 +37,7 @@ import { createWorkspacePanels } from './workspace-panels.js';
 import { createWorkspaceSurfaceAdapters } from './workspace-surfaces.js';
 import { createUiSoundSettings } from './ui-sound-settings.js';
 import { installLayerReorder } from './layer-reorder.js';
-import { createGraphPanJoystick, joystickOverviewLayout } from './graph-pan-joystick.js';
+import { createGraphPanJoystick } from './graph-pan-joystick.js';
 import { wrapExtent, basicTextWrap, withWrapExtent } from './text-wrap.js';
 import { textWrapResizeContext, resizedTextWrapWidth } from './text-wrap-resize.js';
 import {
@@ -5313,7 +5313,7 @@ function field(n, key, q, inspector = false) {
       n.type === 'Mask' &&
       key === 'luminance' &&
       !current().nodes.some((x) => x.id === n.params.mask.source && outputType(x) === 'Image');
-    control = booleanField(n, key, q, name, locked || maskModeUnavailable);
+    control = booleanField(n, key, q, name, q.locked || current().locked || maskModeUnavailable);
   } else if (['Scalar', 'Vector2'].includes(q.type) && (q.expression || q.source)) {
     const baseLocked =
       current().locked ||
@@ -6743,8 +6743,24 @@ function updatePngExportPreview() {
   if (button) button.disabled = !preview.size;
 }
 function canvasSelectionHintMarkup(n, l, move) {
-  return `<span>${tool === 'pen' ? 'Pen' : artworkTarget ? `Artwork · ${artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name)} · ${esc(move.supported ? 'Move artwork' : move.reason)}` : n ? `Node · ${esc(nodeDisplayName(n))}${n.type === 'Transform' ? ' · Selected Transform output' : ''}${selection.size > 1 ? ` + ${selection.size - 1} generators` : ``} · ${esc(l.name)}${l.locked ? ' · Locked' : ''}` : 'Select artwork'}</span>`;
+  if (tool !== 'pen' && artworkTarget) {
+    const target = artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name);
+    const operation =
+      move && !move.supported && move.reason
+        ? `<details class="canvas-move-details"><summary aria-label="Move artwork availability">Move artwork</summary><p>${esc(move.reason)}</p></details>`
+        : '<span>Move artwork</span>';
+    return `<div class="canvas-selection-hint"><span class="canvas-hint-target" title="${target}">Artwork · ${target}</span><span aria-hidden="true">·</span>${operation}</div>`;
+  }
+  return `<div class="canvas-selection-hint">${tool === 'pen' ? 'Pen' : n ? `Node · ${esc(nodeDisplayName(n))}${n.type === 'Transform' ? ' · Selected Transform output' : ''}${selection.size > 1 ? ` + ${selection.size - 1} generators` : ``} · ${esc(l.name)}${l.locked ? ' · Locked' : ''}` : 'Select artwork'}</div>`;
 }
+
+app.addEventListener('keydown', (event) => {
+  const details = event.target.closest?.('.canvas-move-details[open]');
+  if (event.key !== 'Escape' || !details) return;
+  event.preventDefault();
+  event.stopPropagation();
+  details.open = false;
+});
 
 function mountSelectionViewers(doc, l, n, results) {
   for (const element of app.querySelectorAll('.viewer-tabs, .node-viewers')) element.remove();
@@ -6852,7 +6868,7 @@ function refreshNodeControlInspector(afterFocus = false) {
   inspector.innerHTML = inspectorMarkup(n, l, result, results, null, null);
   inspector.dataset.inspectorNode = n.id;
   mountSelectionViewers(history.doc, l, n, results);
-  const hint = app.querySelector('.hint > span:last-child');
+  const hint = app.querySelector('.canvas-selection-hint');
   if (hint) hint.outerHTML = canvasSelectionHintMarkup(n, l, null);
   updateCanvas();
   retainTextFontDisclosures(inspector);
@@ -8449,9 +8465,10 @@ function zoomLabel(scale) {
 let graphPanJoystick = null,
   graphPanJoystickVisible = true;
 function mountGraphPanJoystick() {
-  const container = document.querySelector('.graph-body'),
-    viewport = container?.querySelector('.graph-scroll');
-  if (!viewport || graphPanJoystick?.element.parentElement === container) return;
+  const container = document.querySelector('.graph-toolbar'),
+    toggle = container?.querySelector('.boundary-toggle'),
+    viewport = document.querySelector('.graph-scroll');
+  if (!toggle || !viewport || graphPanJoystick?.element.parentElement === container) return;
   graphPanJoystick?.destroy();
   let intent = null,
     observed = null;
@@ -8485,8 +8502,8 @@ function mountGraphPanJoystick() {
       observed = [viewport.scrollLeft, viewport.scrollTop];
       if (observed.some((value, axis) => value !== current[axis])) updateGraphOverview(false);
     },
-    onLayout: () => updateGraphOverview(),
   });
+  toggle.after(graphPanJoystick.element);
 }
 function updateNavigation() {
   mountGraphPanJoystick();
@@ -15484,14 +15501,11 @@ function updateGraphOverview(remeasure = true) {
   toggle.setAttribute('aria-expanded', String(graphOverviewOpen));
   if (!graphOverviewOpen) return;
   const viewport = document.querySelector('.graph-scroll');
-  const joystick = graphPanJoystick?.layout || { size: 80, right: 24, bottom: 24 };
-  const overviewLayout = joystickOverviewLayout(
-    viewport.clientWidth,
-    viewport.clientHeight,
-    joystick,
+  const width = Math.max(
+    0,
+    Math.min(240, viewport.clientWidth - 32, (viewport.clientHeight - 18) * 2),
   );
-  panel.style.right = overviewLayout.right + 'px';
-  panel.style.width = overviewLayout.width + 'px';
+  panel.style.width = width + 'px';
   const geometry = graphOverviewGeometry(remeasure);
   const map = panel.querySelector('svg');
   if (!geometry) {

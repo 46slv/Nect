@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { Window } from 'happy-dom';
-import { document as makeDoc, node } from '../src/core.js';
+import { connect, document as makeDoc, node } from '../src/core.js';
 test('expression dialog completion preserves explicit Apply, Cancel, Undo and searchable insertion', async () => {
   const win = new Window({ url: 'http://localhost:5173' });
   win.document.body.innerHTML = '<div id="app"></div>';
@@ -96,5 +96,43 @@ test('expression dialog completion preserves explicit Apply, Cancel, Undo and se
   assert.match(input.value, /^10 \+ ref\(/);
   assert.equal(saved(), before);
   document.querySelector('[data-cancel]').click();
+
+  const booleanDoc = makeDoc(),
+    booleanLayer = booleanDoc.layers[0],
+    booleanSource = node('Toggle'),
+    booleanSink = node('Toggle'),
+    booleanOutput = node('Output');
+  booleanLayer.nodes = [booleanSource, booleanSink, booleanOutput];
+  booleanLayer.output = booleanOutput.id;
+  connect(booleanLayer, booleanSource.id, booleanSink.id, 'value');
+  win.nect.load(JSON.stringify(booleanDoc));
+  await tick();
+  const booleanField = () =>
+    document.querySelector(`.graph [data-node="${booleanSink.id}"][data-key="value"]`);
+  booleanField().querySelector('[data-fx]').click();
+  input = document.querySelector('input[aria-label="Parameter expression"]');
+  type(input, '!value');
+  document.querySelector('dialog[open] [data-confirm]').click();
+  await tick();
+  const base = booleanField().querySelector('input[data-base]');
+  assert.equal(base.disabled, false);
+  assert.equal(base.checked, true);
+  assert.match(
+    booleanField().querySelector('.parameter-result').textContent,
+    /Connected result · true/,
+  );
+  base.checked = false;
+  base.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await tick();
+  const authored = win.nect.document.layers[0].nodes.find(({ id }) => id === booleanSink.id).params
+    .value;
+  assert.equal(authored.value, false);
+  assert.equal(authored.expression, '!value');
+  assert.equal(authored.source, booleanSource.id);
+  assert.match(
+    booleanField().querySelector('.parameter-result').textContent,
+    /Connected result · true/,
+  );
+
   await win.happyDOM.abort();
 });

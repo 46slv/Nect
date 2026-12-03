@@ -2383,7 +2383,16 @@ export function evaluate(
       const n = byId.get(id),
         expressions = (key !== id ? [['position', n.params.position]] : evaluatedParameters(n))
           .filter(([, q]) => q.expression && !q.source)
-          .map(([input, q]) => [input, parameterExpressionUses(q)]),
+          // Keep the original serialized reference shape for existing expression
+          // types: adding type metadata would change retained Remap identities.
+          .map(([input, q]) => [
+            input,
+            q.type === 'Boolean' &&
+            (documentContext?.schemaVersion === undefined ||
+              documentContext.schemaVersion >= BOOLEAN_EXPRESSION_SCHEMA_VERSION)
+              ? parameterExpressionUses(q)
+              : expressionReferences(q.expression),
+          ]),
         deps = (key !== id ? [['position', n.params.position]] : evaluatedParameters(n)).filter(
           ([, q]) => q.source,
         ),

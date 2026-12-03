@@ -111,7 +111,7 @@ try {
     await viewport.evaluate((el) => el.scrollTo(500, 500));
     if (input === 'pointer') {
       const box = await stick.boundingBox();
-      await page.mouse.move(box.x + box.width / 2 - 18, box.y + box.height / 2);
+      await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
       await page.mouse.down();
     } else {
       await stick.focus();
@@ -137,7 +137,7 @@ try {
     assert.equal(await stick.isVisible(), true);
     if (input === 'pointer') {
       const box = await stick.boundingBox();
-      await page.mouse.move(box.x + box.width / 2 + 18, box.y + box.height / 2);
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2);
       await page.mouse.down();
     } else {
       await stick.focus();
@@ -158,12 +158,11 @@ try {
     viewport.boundingBox(),
   ]);
   assert.ok(stickBox.x + stickBox.width < viewportBox.x + viewportBox.width);
-  assert.ok(stickBox.y + stickBox.height < viewportBox.y + viewportBox.height);
   assert.ok(
-    stickBox.y >= overviewBox.y + overviewBox.height ||
-      overviewBox.x + overviewBox.width <= stickBox.x,
-    'Overview does not overlap joystick',
+    stickBox.y + stickBox.height <= viewportBox.y,
+    'pan control stays out of the node viewport',
   );
+  assert.ok(stickBox.y + stickBox.height <= overviewBox.y, 'Overview does not overlap joystick');
   assert.equal(await page.locator('[data-action="undo"]').isDisabled(), true);
   console.log(
     'Graph joystick: viewport follows tilt in all8directions; content moves opposite; release, zoom, geometry/history and placement passed',

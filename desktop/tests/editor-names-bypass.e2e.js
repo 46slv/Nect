@@ -297,6 +297,8 @@ try {
   await page.locator('[data-layer-lock="names-layer"]').click();
   await page.evaluate((json) => window.nect.load(json), beforeHide);
   // Preserve every node, input and setting through bypass, Undo/Redo, JSON and cold CLI export.
+  // Actions are inside the expanded card; this fixture starts with collapsed nodes.
+  await page.locator('[data-collapse="names-effect"]').click();
   const effectBefore = await get('names-effect'),
     normal = await svg(),
     bypass = () => page.locator('.node[data-id="names-effect"] [data-bypass]');

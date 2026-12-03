@@ -40,7 +40,7 @@ try {
     'mixed sample metrics differ from monospace fallback',
   );
   assert.match(metrics.uiFamily, /IBM Plex Sans JP/);
-  assert.equal(metrics.uiWeight, '300');
+  assert.equal(metrics.uiWeight, '400');
   await page.evaluate(async () => {
     const { blankDocument } = await import('/src/core.js');
     const doc = blankDocument();

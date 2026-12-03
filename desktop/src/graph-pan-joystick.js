@@ -20,34 +20,11 @@ export function joystickMotion(velocity, elapsedMs) {
   return velocity.map((value) => value * JOYSTICK_SPEED * seconds);
 }
 
-export function joystickLayout(width, height, scrollbarX = 16, scrollbarY = 16) {
-  // Dimensions exclude native scrollbars. Even a very short graph keeps its
-  // existing layout: the control scales down rather than covering another row.
-  return {
-    size: Math.max(0, Math.min(80, width - 16, height - 16)),
-    right: Math.max(0, scrollbarX) + 8,
-    bottom: Math.max(0, scrollbarY) + 8,
-  };
+export function joystickLayout(width, height) {
+  return { size: Math.max(0, Math.min(28, width, height)) };
 }
 
-export function joystickOverviewLayout(width, height, joystick) {
-  // Include the map border and an 8px gap, even at the exact compact boundary.
-  const alongside = height < joystick.size + 146;
-  const right = alongside ? joystick.right + joystick.size + 12 : 24;
-  return {
-    right,
-    width: Math.max(0, Math.min(240, width - right - 8, (height - 18) * 2)),
-  };
-}
-
-export function createGraphPanJoystick({
-  container,
-  viewport,
-  canPan,
-  pan,
-  onLayout,
-  visible = true,
-}) {
+export function createGraphPanJoystick({ container, viewport, canPan, pan, visible = true }) {
   const doc = container.ownerDocument,
     win = doc.defaultView,
     element = doc.createElement('button'),
@@ -73,7 +50,7 @@ export function createGraphPanJoystick({
     frame = null,
     previousTime = null,
     disposed = false,
-    layout = { size: 80, right: 24, bottom: 24 };
+    layout = { size: 28 };
   const listeners = [];
   const listen = (target, name, fn, capture = false) => {
     target.addEventListener(name, fn, capture);
@@ -228,17 +205,9 @@ export function createGraphPanJoystick({
   const resize = () => {
     if (disposed) return;
     stop();
-    layout = joystickLayout(
-      viewport.clientWidth,
-      viewport.clientHeight,
-      Math.max(0, viewport.offsetWidth - viewport.clientWidth),
-      Math.max(0, viewport.offsetHeight - viewport.clientHeight),
-    );
+    layout = joystickLayout(viewport.clientWidth, viewport.clientHeight);
     element.hidden = !visible || layout.size === 0;
     element.style.width = element.style.height = `${layout.size}px`;
-    element.style.right = `${layout.right}px`;
-    element.style.bottom = `${layout.bottom}px`;
-    onLayout?.();
   };
   const observer = win.ResizeObserver && new win.ResizeObserver(resize);
   observer?.observe(viewport);

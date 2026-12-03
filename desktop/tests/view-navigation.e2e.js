@@ -270,20 +270,22 @@ try {
     await fitVisible();
     await truthful();
     const ends = await page.evaluate(() => {
-      const left = document.querySelector('.graph-panel > .graph-toolbar').getBoundingClientRect();
+      const left = document
+        .querySelector('.graph-panel > .graph-toolbar #add-node')
+        .getBoundingClientRect();
       const right = document
         .querySelector('.graph-panel > .canvas-toolbar')
         .getBoundingClientRect();
       return {
-        graphTop: left.top,
-        artboardBottom: right.bottom,
+        graphRight: left.right,
+        artboardLeft: right.left,
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
     assert.equal(ends.overflow, false);
     assert.ok(
-      ends.artboardBottom <= ends.graphTop + 1,
-      'Artboard controls stay above graph controls',
+      ends.graphRight <= ends.artboardLeft + 1,
+      'Graph and artboard controls do not overlap in the shared strip',
     );
     assert.equal(await page.locator('#add-node').isVisible(), true);
     assert.equal(
