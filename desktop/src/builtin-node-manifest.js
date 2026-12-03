@@ -63,6 +63,7 @@ import { starDeclaration } from './star-node-declaration.js';
 import { evaluateStar } from './star-node-binding.js';
 import { circleDeclaration } from './circle-node-declaration.js';
 import { evaluateCircle } from './circle-node-binding.js';
+import { tangentPathDeclaration, evaluateTangentPath } from './tangent-path-node-declaration.js';
 import { ellipseDeclaration } from './ellipse-node-declaration.js';
 import { evaluateEllipse } from './ellipse-node-binding.js';
 import { rectangleDeclaration } from './rectangle-node-declaration.js';
@@ -381,4 +382,5 @@ export const builtinManifest = Object.freeze([
     'Dash Path',
   ),
   entry(textNodeDeclaration, { evaluate: evaluateText, project: projectTextOutput }, null, null),
+  entry(tangentPathDeclaration, { evaluate: evaluateTangentPath }, null, null),
 ]);

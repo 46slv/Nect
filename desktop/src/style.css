@@ -5424,3 +5424,92 @@ input[data-color-scrub-step] {
   color: #344c5b;
   font-weight: 600;
 }
+
+.tangent-circles,
+.tangent-circle-fields {
+  display: grid;
+  gap: 4px;
+}
+.tangent-circles > button {
+  justify-self: start;
+}
+.tangent-circle-row {
+  border-block-end: 1px solid var(--line);
+  padding-block: 3px;
+}
+.tangent-circle-row > summary {
+  cursor: pointer;
+}
+.tangent-grip {
+  cursor: grab;
+  color: var(--muted);
+  padding-inline: 3px;
+}
+.tangent-pick[aria-pressed='true'] {
+  color: var(--selection);
+  background: #e7eef3;
+}
+.tangent-circle-fields {
+  padding-block-start: 4px;
+}
+.tangent-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.tangent-circle-row[data-tangent-drop='before'] summary {
+  box-shadow: inset 0 2px var(--selection);
+}
+.tangent-circle-row[data-tangent-drop='after'] summary {
+  box-shadow: inset 0 -2px var(--selection);
+}
+.tangent-canvas-editor {
+  pointer-events: none;
+}
+.tangent-circle-outline,
+.tangent-center-mark,
+.tangent-snap-guide,
+.tangent-contact-direction {
+  fill: none;
+  stroke: #49687f;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.tangent-circle-outline {
+  stroke-dasharray: 5 3;
+  opacity: 0.6;
+}
+.tangent-circle-guide.selected .tangent-circle-outline {
+  opacity: 1;
+}
+.tangent-circle-guide.unavailable .tangent-circle-outline {
+  stroke: #b25934;
+}
+.tangent-contact {
+  fill: #4b7c90;
+}
+.tangent-contact-direction {
+  stroke: #4b7c90;
+}
+.tangent-snap-guide {
+  stroke: #a94773;
+  stroke-dasharray: 3 3;
+}
+.tangent-center-hit,
+.tangent-radius-handle {
+  pointer-events: all;
+}
+.tangent-center-hit {
+  fill: transparent;
+  cursor: move;
+}
+.tangent-radius-handle {
+  fill: #49687f;
+  stroke: white;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  cursor: ew-resize;
+}
+.tangent-canvas-editor [aria-disabled='true'] {
+  cursor: not-allowed;
+}
