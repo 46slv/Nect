@@ -55,6 +55,7 @@ export function ensureBoundaryControls(app, document) {
   if (graphName) {
     graphName.setAttribute('aria-label', `Node graph for ${graphName.textContent}`);
     graphName.textContent = `Graph · ${graphName.textContent}`;
+    graphName.title = graphName.textContent;
   }
   const graphExtras = document.createElement('div');
   graphExtras.className = 'boundary-graph-extras';
@@ -134,13 +135,13 @@ export function ensureBoundaryControls(app, document) {
   for (const toolbar of [graph, canvas]) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'boundary-shoulder');
-    svg.setAttribute('viewBox', '0 0 48 34');
+    svg.setAttribute('viewBox', '0 0 48 32');
     svg.setAttribute('aria-hidden', 'true');
     const face = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    face.setAttribute('d', 'M0 0 H48 C41 0 37 2 32 6 L19 25 C14 31 9 34 0 34 Z');
+    face.setAttribute('d', 'M0 0 H48 C41 0 37 2 32 6 L19 24 C14 29 9 32 0 32 Z');
     face.setAttribute('class', 'boundary-shoulder-face');
     const edge = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    edge.setAttribute('d', 'M0 0 H48 C41 0 37 2 32 6 L19 25 C14 31 9 34 0 34');
+    edge.setAttribute('d', 'M0 0 H48 C41 0 37 2 32 6 L19 24 C14 29 9 32 0 32');
     edge.setAttribute('class', 'boundary-shoulder-edge');
     svg.append(face, edge);
     toolbar.append(svg);

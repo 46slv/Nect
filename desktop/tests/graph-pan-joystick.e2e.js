@@ -152,17 +152,25 @@ try {
     assert.equal(await saved(), original, 'Hide/show and resumed pan are document/history neutral');
   }
   await activateBoundaryCommand(page, 'graph-overview');
-  const [stickBox, overviewBox, viewportBox] = await Promise.all([
+  const [stickBox, overviewBox, viewportBox, toolbarBox] = await Promise.all([
     stick.boundingBox(),
     page.locator('.graph-overview').boundingBox(),
     viewport.boundingBox(),
+    page.locator('.graph-panel > .graph-toolbar').boundingBox(),
   ]);
   assert.ok(stickBox.x + stickBox.width < viewportBox.x + viewportBox.width);
   assert.ok(
-    stickBox.y + stickBox.height <= viewportBox.y,
-    'pan control stays out of the node viewport',
+    stickBox.y >= toolbarBox.y &&
+      stickBox.y + stickBox.height <= toolbarBox.y + toolbarBox.height + 1,
+    'pan control stays inside the graph toolbar',
   );
-  assert.ok(stickBox.y + stickBox.height <= overviewBox.y, 'Overview does not overlap joystick');
+  const overlapsOverview = !(
+    stickBox.x + stickBox.width <= overviewBox.x ||
+    overviewBox.x + overviewBox.width <= stickBox.x ||
+    stickBox.y + stickBox.height <= overviewBox.y ||
+    overviewBox.y + overviewBox.height <= stickBox.y
+  );
+  assert.equal(overlapsOverview, false, 'Overview does not overlap joystick');
   assert.equal(await page.locator('[data-action="undo"]').isDisabled(), true);
   console.log(
     'Graph joystick: viewport follows tilt in all8directions; content moves opposite; release, zoom, geometry/history and placement passed',

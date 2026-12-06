@@ -15821,13 +15821,27 @@ function fitGraph(selectedOnly = false) {
     })),
   );
   if (!bounds) return;
-  const fit = fitScale(bounds, [viewport.clientWidth, viewport.clientHeight], 32, GRAPH_LIMITS);
+  // The curved graph toolbar floats over the viewport. Reserve the screen-space
+  // band it actually covers, plus breathing room, so Fit never hides the
+  // top-left card title. Express it in graph units for zoom/overview anchoring.
+  const toolbar = document.querySelector('.graph-panel > .graph-toolbar');
+  const toolbarBottom = toolbar
+    ? Math.max(0, toolbar.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top)
+    : 0;
+  const safeTop = Math.min(Math.ceil(toolbarBottom + 6), Math.max(0, viewport.clientHeight - 1));
+  const fit = fitScale(
+    bounds,
+    [viewport.clientWidth, viewport.clientHeight - safeTop],
+    32,
+    GRAPH_LIMITS,
+  );
   graphZoom = fit.scale;
-  graphFitInset = 0;
-  // Scroll space includes the graph's 16px margin.
+  graphFitInset = safeTop / graphZoom;
+  // Scroll space includes the graph's 16px margin and this view-only inset.
   const scroll = [
     (bounds.x + bounds.width / 2 + 16) * graphZoom - viewport.clientWidth / 2,
-    (bounds.y + bounds.height / 2 + 16) * graphZoom - viewport.clientHeight / 2,
+    (bounds.y + bounds.height / 2 + 16 + graphFitInset) * graphZoom -
+      (viewport.clientHeight + safeTop) / 2,
   ];
   updateGraphBounds(scroll);
   viewport.scrollLeft = Math.max(0, scroll[0]);

@@ -259,9 +259,10 @@ try {
   assert.equal(await zoomButton.evaluate((el) => el === document.activeElement), true);
   // No document/history/export effects from any preceding view operation.
   assert.deepEqual(await saved(), original);
-  // Toolbar readability at both supported sizes and fitted evidence.
+  // Toolbar readability at all supported sizes and fitted evidence.
   for (const [width, height] of [
     [1280, 800],
+    [1440, 900],
     [1600, 1000],
   ]) {
     await page.setViewportSize({ width, height });
@@ -270,23 +271,39 @@ try {
     await fitVisible();
     await truthful();
     const ends = await page.evaluate(() => {
-      const left = document
-        .querySelector('.graph-panel > .graph-toolbar #add-node')
-        .getBoundingClientRect();
-      const right = document
+      const panel = document.querySelector('.graph-panel').getBoundingClientRect();
+      const splitter = document.querySelector('.splitter').getBoundingClientRect();
+      const graph = document.querySelector('.graph-panel > .graph-toolbar').getBoundingClientRect();
+      const canvas = document
         .querySelector('.graph-panel > .canvas-toolbar')
         .getBoundingClientRect();
       return {
-        graphRight: left.right,
-        artboardLeft: right.left,
+        panelLeft: panel.left,
+        panelRight: panel.right,
+        splitterTop: splitter.top,
+        splitterBottom: splitter.bottom,
+        graphTop: graph.top,
+        graphLeft: graph.left,
+        canvasBottom: canvas.bottom,
+        canvasRight: canvas.right,
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
     assert.equal(ends.overflow, false);
     assert.ok(
-      ends.graphRight <= ends.artboardLeft + 1,
-      'Graph and artboard controls do not overlap in the shared strip',
+      ends.canvasBottom <= ends.splitterTop + 1,
+      'Canvas tab ends at the splitter, on the row above it',
     );
+    assert.ok(
+      ends.graphTop >= ends.splitterBottom - 1,
+      'Graph tab begins at the splitter, on the row below it',
+    );
+    assert.ok(
+      ends.canvasBottom <= ends.graphTop + 1,
+      'Artboard controls stay above graph controls on separate rows',
+    );
+    assert.ok(ends.canvasRight <= ends.panelRight + 1, 'Canvas tab stays inside panel');
+    assert.ok(ends.graphLeft >= ends.panelLeft - 1, 'Graph tab starts inside panel');
     assert.equal(await page.locator('#add-node').isVisible(), true);
     assert.equal(
       await page.getByRole('button', { name: 'Toggle artboard view controls' }).isVisible(),
@@ -294,6 +311,208 @@ try {
     );
     await page.screenshot({ path: `test-results/view-navigation-${width}x${height}.png` });
   }
+  // 1440x900 is the review target: both disclosures fit without stealing a
+  // viewport pixel or producing a second horizontal scrollport.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await revealBoundary(page, 'graph');
+  await revealBoundary(page, 'canvas');
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const measureTabs = () =>
+    page.evaluate(() => {
+      const box = (el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          x: r.x,
+          y: r.y,
+          width: r.width,
+          height: r.height,
+          right: r.right,
+          bottom: r.bottom,
+        };
+      };
+      const textBox = (el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return box(range);
+      };
+      const panel = document.querySelector('.graph-panel');
+      const graph = panel.querySelector(':scope > .graph-toolbar');
+      const canvas = panel.querySelector(':scope > .canvas-toolbar');
+      const graphExtras = graph.querySelector('#boundary-graph-extras');
+      const canvasExtras = canvas.querySelector('#boundary-canvas-extras');
+      const graphLabel = graph.querySelector('.graph-layer-name');
+      const artboardSize = canvas.querySelector('[data-artboard-size]');
+      const stage = document.querySelector('.canvas-stage');
+      const scroll = document.querySelector('.graph-scroll');
+      const graphSvg = document.querySelector('.graph');
+      const artboard = document.querySelector('.artboard');
+      return {
+        viewport: { width: innerWidth, height: innerHeight },
+        panel: box(panel),
+        splitter: box(document.querySelector('.splitter')),
+        graph: box(graph),
+        canvas: box(canvas),
+        graphExtras: {
+          box: box(graphExtras),
+          clientWidth: graphExtras.clientWidth,
+          scrollWidth: graphExtras.scrollWidth,
+        },
+        canvasExtras: {
+          box: box(canvasExtras),
+          clientWidth: canvasExtras.clientWidth,
+          scrollWidth: canvasExtras.scrollWidth,
+        },
+        graphLabel: {
+          text: graphLabel.textContent,
+          box: box(graphLabel),
+          textBox: textBox(graphLabel),
+          clientWidth: graphLabel.clientWidth,
+          scrollWidth: graphLabel.scrollWidth,
+        },
+        artboardSize: {
+          text: artboardSize.textContent.trim(),
+          box: box(artboardSize),
+          textBox: textBox(artboardSize),
+        },
+        stage: box(stage),
+        graphViewport: box(scroll),
+        graphTransform: graphSvg.style.transform,
+        graphScroll: [scroll.scrollLeft, scroll.scrollTop],
+        artboardWidth: artboard.style.width,
+        toggles: {
+          graph: graph.querySelector('.boundary-toggle').getAttribute('aria-expanded'),
+          canvas: canvas.querySelector('.boundary-toggle').getAttribute('aria-expanded'),
+        },
+      };
+    });
+  const openTabs = await measureTabs();
+  assert.deepEqual(openTabs.toggles, { graph: 'true', canvas: 'true' });
+  assert.equal(
+    openTabs.graphExtras.scrollWidth,
+    openTabs.graphExtras.clientWidth,
+    'Graph extras fit with no horizontal scrollbar at 1440x900',
+  );
+  assert.equal(
+    openTabs.canvasExtras.scrollWidth,
+    openTabs.canvasExtras.clientWidth,
+    'Canvas extras fit with no horizontal scrollbar at 1440x900',
+  );
+  assert.ok(
+    openTabs.canvas.bottom <= openTabs.splitter.y + 1 &&
+      openTabs.canvas.bottom <= openTabs.graph.y + 1,
+    'Canvas tab is wholly above the splitter and graph tab',
+  );
+  assert.ok(
+    openTabs.graph.y >= openTabs.splitter.bottom - 1,
+    'Graph tab is wholly below the splitter',
+  );
+  assert.ok(
+    openTabs.canvas.right <= openTabs.panel.right + 1 &&
+      openTabs.canvas.x >= openTabs.panel.x - 1 &&
+      openTabs.graph.right <= openTabs.panel.right + 1 &&
+      openTabs.graph.x >= openTabs.panel.x - 1,
+    'Both floating tabs stay inside the graph panel horizontally',
+  );
+  for (const tab of [openTabs.canvas, openTabs.graph])
+    assert.ok(
+      tab.x >= 0 && tab.right <= openTabs.viewport.width && tab.y >= 0,
+      `Tab stays inside viewport: ${JSON.stringify(tab)}`,
+    );
+  assert.equal(openTabs.graphLabel.text, 'Graph · Composition 1');
+  assert.equal(openTabs.artboardSize.text, '960 × 540 px');
+  assert.ok(
+    openTabs.graphLabel.scrollWidth <= openTabs.graphLabel.clientWidth &&
+      openTabs.graphLabel.textBox.x >= openTabs.graphLabel.box.x - 0.5 &&
+      openTabs.graphLabel.textBox.right <= openTabs.graphLabel.box.right + 0.5,
+    `Graph title is fully readable: ${JSON.stringify(openTabs.graphLabel)}`,
+  );
+  assert.ok(
+    openTabs.artboardSize.textBox.x >= openTabs.canvasExtras.box.x - 0.5 &&
+      openTabs.artboardSize.textBox.right <= openTabs.canvasExtras.box.right + 0.5 &&
+      openTabs.artboardSize.textBox.right <= openTabs.canvas.right + 0.5,
+    `Artboard size is fully readable: ${JSON.stringify(openTabs.artboardSize)}`,
+  );
+  const stableView = () =>
+    page.evaluate(() => {
+      const rect = (selector) => {
+        const r = document.querySelector(selector).getBoundingClientRect();
+        return [r.x, r.y, r.width, r.height];
+      };
+      return {
+        stage: rect('.canvas-stage'),
+        graph: rect('.graph-scroll'),
+        artboardWidth: document.querySelector('.artboard').style.width,
+        graphTransform: document.querySelector('.graph').style.transform,
+        graphScroll: [
+          document.querySelector('.graph-scroll').scrollLeft,
+          document.querySelector('.graph-scroll').scrollTop,
+        ],
+      };
+    });
+  const viewBeforeToggles = await stableView();
+  for (const [side, label] of [
+    ['graph', 'Toggle node graph controls'],
+    ['canvas', 'Toggle artboard view controls'],
+  ]) {
+    const toggle = page.getByRole('button', { name: label, exact: true });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await toggle.press('Enter');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(
+      await stableView(),
+      viewBeforeToggles,
+      `Closing ${side} extras never moves either viewport`,
+    );
+    await toggle.press('Enter');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(
+      await stableView(),
+      viewBeforeToggles,
+      `Opening ${side} extras never moves either viewport`,
+    );
+  }
+  // The collapsed graph tab hugs its controls instead of spanning the panel.
+  const graphToggle = page.getByRole('button', {
+    name: 'Toggle node graph controls',
+    exact: true,
+  });
+  const canvasToggle = page.getByRole('button', {
+    name: 'Toggle artboard view controls',
+    exact: true,
+  });
+  await graphToggle.press('Enter');
+  await canvasToggle.press('Enter');
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await graphToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await canvasToggle.getAttribute('aria-expanded'), 'false');
+  const collapsed = await page.evaluate(() => {
+    const graph = document.querySelector('.graph-panel > .graph-toolbar');
+    const panel = document.querySelector('.graph-panel');
+    const r = graph.getBoundingClientRect();
+    const children = [...graph.children].filter(
+      (el) =>
+        !el.classList.contains('boundary-shoulder') && getComputedStyle(el).display !== 'none',
+    );
+    return {
+      width: r.width,
+      right: r.right,
+      panelWidth: panel.getBoundingClientRect().width,
+      contentRight: Math.max(...children.map((el) => el.getBoundingClientRect().right)),
+      position: getComputedStyle(graph).position,
+    };
+  });
+  assert.equal(collapsed.position, 'absolute');
+  assert.ok(
+    collapsed.width < collapsed.panelWidth - 200,
+    `Collapsed graph tab wraps its controls: ${JSON.stringify(collapsed)}`,
+  );
+  assert.ok(
+    collapsed.right - collapsed.contentRight >= 46 &&
+      collapsed.right - collapsed.contentRight <= 50,
+    `Collapsed graph tab keeps only its shoulder padding: ${JSON.stringify(collapsed)}`,
+  );
   // Tall Inspector retains actual sidebar scroll and typed drafts on view updates/rerender.
   await click('graph-reset');
   await page.locator(`.node[data-id="${ids[1]}"] .node-head strong`).click();
@@ -360,7 +579,7 @@ try {
   assert.ok((await scale()) < tiny);
   assert.deepEqual(errors, []);
   console.log(
-    'View navigation Chrome: truthful scale, anchors, fit, resize, scoped input/IME, sidebar, busy guards, unchanged output and 1280/1600 layout passed',
+    'View navigation Chrome: truthful scale, anchors, fit, resize, scoped input/IME, sidebar, busy guards, unchanged output and 1280/1440/1600 layout passed',
   );
 } catch (error) {
   await page.screenshot({ path: 'test-results/view-navigation-failure.png' }).catch(() => {});
