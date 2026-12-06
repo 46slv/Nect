@@ -124,6 +124,10 @@
   display: inline-block;
   font-size: 11px;
   color: #4e6774;
+  list-style: none;
+}
+.graph .node .node-actions-menu > summary::-webkit-details-marker {
+  display: none;
 }
 .graph .node .node-actions-menu > summary::before {
   content: '⋯ ';
