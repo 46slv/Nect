@@ -64,11 +64,11 @@ test('Inspector Escape after document loads reaches its drawer owner and restore
       assert.equal(trigger.getAttribute('aria-expanded'), 'false');
     }
     assert.equal(
-      $('[aria-label="Toggle node graph controls"]').getAttribute('aria-expanded'),
+      $('[aria-label="Toggle node graph display controls"]').getAttribute('aria-expanded'),
       'true',
     );
     assert.equal(
-      $('[aria-label="Toggle artboard view controls"]').getAttribute('aria-expanded'),
+      $('[aria-label="Toggle artboard display controls"]').getAttribute('aria-expanded'),
       'true',
     );
     assert.deepEqual(snapshot(), before);

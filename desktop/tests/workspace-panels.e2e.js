@@ -78,9 +78,12 @@ try {
     Math.abs(initialFit.actual - initialFit.expected) < 0.001,
     'initial fit reflects settled UI font metrics',
   );
-  const graphToggle = page.getByRole('button', { name: 'Toggle node graph controls', exact: true });
+  const graphToggle = page.getByRole('button', {
+    name: 'Toggle node graph display controls',
+    exact: true,
+  });
   const viewToggle = page.getByRole('button', {
-    name: 'Toggle artboard view controls',
+    name: 'Toggle artboard display controls',
     exact: true,
   });
   assert.equal(await graphToggle.getAttribute('aria-expanded'), 'false');

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import {
+  blankDocument,
   document as makeDoc,
   node,
   connect,
@@ -198,6 +199,8 @@ test('New and explicit blank compositions are safe empty artwork entry points', 
     assert.equal(win.nect.document.layers.length, 1);
     assert.equal(win.nect.document.layers[0].nodes.length, 1);
     assert.equal(win.nect.document.layers[0].nodes[0].type, 'Output');
+    assert.equal(win.nect.document.layers[0].name, 'Layer 1');
+    assert.equal($('.graph-layer-name').textContent, 'Graph · Layer 1');
     assert.equal(win.nect.evaluate().error, null);
     assert.equal($('.shape'), null);
     assert.equal($('.warning'), null);
@@ -226,6 +229,50 @@ test('New and explicit blank compositions are safe empty artwork entry points', 
     assert.equal(win.nect.document.layers[0].nodes.length, 6);
     assert.ok($('.shape'));
   });
+  await t.test(
+    'new layers use Layer N and Blank layer copy while saved layers and project Compositions keep their names',
+    () => {
+      openDOMPanel(document, 'layers');
+      const legacy = blankDocument();
+      legacy.layers[0].name = 'Composition 1';
+      load(legacy);
+      assert.equal(win.nect.document.layers[0].name, 'Composition 1');
+      assert.equal(win.nect.projectSnapshot().compositions[0].name, 'Composition 1');
+      assert.equal($('.graph-layer-name').textContent, 'Graph · Composition 1');
+      assert.equal(
+        $('.graph-layer-name').getAttribute('aria-label'),
+        'Node graph for Composition 1',
+      );
+      const addComposition = $('[data-action="add-composition"]');
+      assert.ok(addComposition);
+      assert.equal(addComposition.textContent, 'Add composition');
+      const addBlank = $('[data-action="add-blank-layer"]');
+      assert.equal(addBlank.getAttribute('aria-label'), 'Add blank layer');
+      assert.equal(addBlank.title, 'Add a blank layer with an empty vector Output');
+      click('[data-action="add-blank-layer"]');
+      const addedLayer = win.nect.document.layers.at(-1);
+      assert.equal(addedLayer.name, 'Layer 2');
+      assert.equal($('.message').textContent, 'Added blank layer · Output is empty');
+      assert.equal($('.graph-layer-name').textContent, 'Graph · Layer 2');
+      assert.equal(win.nect.document.layers[0].name, 'Composition 1');
+      assert.equal(win.nect.projectSnapshot().compositions[0].name, 'Composition 1');
+      win.nect.load(saved());
+      flush();
+      assert.deepEqual(
+        win.nect.document.layers.map((item) => item.name),
+        ['Composition 1', 'Layer 2'],
+      );
+      click('[data-action="add-composition"]');
+      assert.deepEqual(
+        win.nect.projectSnapshot().compositions.map((item) => item.name),
+        ['Composition 1', 'Composition 2'],
+      );
+      click('[data-action="help"]');
+      assert.match($('dialog').textContent, /\+ Blank layer appends an empty vector Output/);
+      assert.doesNotMatch($('dialog').textContent, /\+ Blank composition/);
+      $('dialog button').click();
+    },
+  );
   await t.test('New validates dimensions, protects drafts and keeps Cancel atomic', async () => {
     load(seed());
     click('[data-tool="Circle"]');

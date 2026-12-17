@@ -15,6 +15,56 @@ page.on('dialog', (d) => d.accept());
 const stage = page.locator('.canvas-stage'),
   graph = page.locator('.graph-scroll');
 const click = (action) => activateBoundaryCommand(page, action);
+const graphToggle = page.getByRole('button', {
+  name: 'Toggle node graph display controls',
+  exact: true,
+});
+const canvasToggle = page.getByRole('button', {
+  name: 'Toggle artboard display controls',
+  exact: true,
+});
+const boundaryLayout = () =>
+  page.evaluate(() => {
+    const box = (selector) => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+    };
+    const extras = (selector) => {
+      const el = document.querySelector(selector);
+      return { clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+    };
+    const zoom = (selector) => {
+      const el = document.querySelector(selector);
+      const r = el.getBoundingClientRect();
+      return {
+        text: el.textContent,
+        visible: r.width > 0 && r.height > 0 && !el.closest('[hidden]'),
+        inExtras: !!el.closest('#boundary-graph-extras, #boundary-canvas-extras'),
+      };
+    };
+    const toggle = (selector) => {
+      const el = document.querySelector(selector);
+      return { text: el.textContent, expanded: el.getAttribute('aria-expanded') };
+    };
+    const panel = document.querySelector('.graph-panel');
+    return {
+      viewport: { width: innerWidth, height: innerHeight },
+      panel: box('.graph-panel'),
+      splitter: box('.splitter'),
+      canvas: box('.graph-panel > .canvas-toolbar'),
+      graph: box('.graph-panel > .graph-toolbar'),
+      graphExtras: extras('#boundary-graph-extras'),
+      canvasExtras: extras('#boundary-canvas-extras'),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+      panelOverflow: panel.scrollWidth > panel.clientWidth,
+      graphZoom: zoom('[data-zoom="graph"]'),
+      canvasZoom: zoom('[data-zoom="canvas"]'),
+      toggles: {
+        graph: toggle('.graph-panel > .graph-toolbar > .boundary-toggle'),
+        canvas: toggle('.graph-panel > .canvas-toolbar > .boundary-toggle'),
+      },
+    };
+  });
 const scale = () => page.locator('.artboard').evaluate((el) => el.getScreenCTM().a);
 const graphScale = () =>
   page.locator('.graph').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
@@ -197,7 +247,7 @@ try {
   const fitPoint = await graphPoint(await center(graph));
   const fitScroll = await scroll();
   const boundaryToggle = page.getByRole('button', {
-    name: 'Toggle node graph controls',
+    name: 'Toggle node graph display controls',
     exact: true,
   });
   await boundaryToggle.press('Enter');
@@ -270,46 +320,78 @@ try {
     await click('graph-fit');
     await fitVisible();
     await truthful();
-    const ends = await page.evaluate(() => {
-      const panel = document.querySelector('.graph-panel').getBoundingClientRect();
-      const splitter = document.querySelector('.splitter').getBoundingClientRect();
-      const graph = document.querySelector('.graph-panel > .graph-toolbar').getBoundingClientRect();
-      const canvas = document
-        .querySelector('.graph-panel > .canvas-toolbar')
-        .getBoundingClientRect();
-      return {
-        panelLeft: panel.left,
-        panelRight: panel.right,
-        splitterTop: splitter.top,
-        splitterBottom: splitter.bottom,
-        graphTop: graph.top,
-        graphLeft: graph.left,
-        canvasBottom: canvas.bottom,
-        canvasRight: canvas.right,
-        overflow: document.documentElement.scrollWidth > innerWidth,
-      };
-    });
-    assert.equal(ends.overflow, false);
-    assert.ok(
-      ends.canvasBottom <= ends.splitterTop + 1,
-      'Canvas tab ends at the splitter, on the row above it',
-    );
-    assert.ok(
-      ends.graphTop >= ends.splitterBottom - 1,
-      'Graph tab begins at the splitter, on the row below it',
-    );
-    assert.ok(
-      ends.canvasBottom <= ends.graphTop + 1,
-      'Artboard controls stay above graph controls on separate rows',
-    );
-    assert.ok(ends.canvasRight <= ends.panelRight + 1, 'Canvas tab stays inside panel');
-    assert.ok(ends.graphLeft >= ends.panelLeft - 1, 'Graph tab starts inside panel');
+    const checkLayout = (layout, state) => {
+      assert.equal(layout.overflow, false, `${width}: document has no horizontal scrollbar`);
+      assert.equal(layout.panelOverflow, false, `${width}: graph panel has no horizontal overflow`);
+      assert.ok(
+        layout.canvas.bottom <= layout.splitter.y + 1,
+        `${width}: Canvas tab ends at the splitter, on the row above it`,
+      );
+      assert.ok(
+        layout.graph.y >= layout.splitter.bottom - 1,
+        `${width}: Graph tab begins at the splitter, on the row below it`,
+      );
+      assert.ok(
+        layout.canvas.bottom <= layout.graph.y + 1,
+        `${width}: Artboard controls stay above graph controls on separate rows`,
+      );
+      for (const [label, tab] of [
+        ['Canvas', layout.canvas],
+        ['Graph', layout.graph],
+      ]) {
+        assert.ok(
+          tab.x >= layout.panel.x - 1 && tab.right <= layout.panel.right + 1,
+          `${width}: ${label} tab stays inside panel: ${JSON.stringify(tab)}`,
+        );
+        assert.ok(
+          tab.x >= 0 && tab.right <= layout.viewport.width && tab.y >= 0,
+          `${width}: ${label} tab stays inside viewport: ${JSON.stringify(tab)}`,
+        );
+      }
+      for (const [label, zoom] of [
+        ['Graph', layout.graphZoom],
+        ['Canvas', layout.canvasZoom],
+      ]) {
+        assert.match(zoom.text, /^\d+(\.\d+)?%$/, `${width}: ${label} zoom shows a percentage`);
+        assert.equal(zoom.visible, true, `${width}: ${label} zoom stays visible when ${state}`);
+        assert.equal(zoom.inExtras, false, `${width}: ${label} zoom stays outside hidden extras`);
+      }
+      assert.equal(layout.toggles.graph.expanded, String(state === 'expanded'));
+      assert.equal(layout.toggles.canvas.expanded, String(state === 'expanded'));
+      assert.equal(
+        layout.toggles.graph.text,
+        state === 'expanded' ? 'Graph ▴' : 'Graph ▾',
+        `${width}: graph disclosure label is symmetric`,
+      );
+      assert.equal(
+        layout.toggles.canvas.text,
+        state === 'expanded' ? 'Artboard ▴' : 'Artboard ▾',
+        `${width}: artboard disclosure label is symmetric`,
+      );
+      if (state === 'expanded') {
+        assert.ok(
+          layout.graphExtras.scrollWidth <= layout.graphExtras.clientWidth,
+          `${width}: graph extras have no horizontal scrollbar`,
+        );
+        assert.ok(
+          layout.canvasExtras.scrollWidth <= layout.canvasExtras.clientWidth,
+          `${width}: canvas extras have no horizontal scrollbar`,
+        );
+      } else {
+        assert.ok(
+          layout.graph.width < layout.panel.width - 200,
+          `${width}: collapsed graph tab hugs its controls`,
+        );
+      }
+    };
+    checkLayout(await boundaryLayout(), 'expanded');
     assert.equal(await page.locator('#add-node').isVisible(), true);
-    assert.equal(
-      await page.getByRole('button', { name: 'Toggle artboard view controls' }).isVisible(),
-      true,
-    );
+    assert.equal(await canvasToggle.isVisible(), true);
     await page.screenshot({ path: `test-results/view-navigation-${width}x${height}.png` });
+    await graphToggle.press('Enter');
+    await canvasToggle.press('Enter');
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    checkLayout(await boundaryLayout(), 'collapsed');
   }
   // 1440x900 is the review target: both disclosures fit without stealing a
   // viewport pixel or producing a second horizontal scrollport.
@@ -418,7 +500,7 @@ try {
       tab.x >= 0 && tab.right <= openTabs.viewport.width && tab.y >= 0,
       `Tab stays inside viewport: ${JSON.stringify(tab)}`,
     );
-  assert.equal(openTabs.graphLabel.text, 'Graph · Composition 1');
+  assert.equal(openTabs.graphLabel.text, 'Graph · Layer 1');
   assert.equal(openTabs.artboardSize.text, '960 × 540 px');
   assert.ok(
     openTabs.graphLabel.scrollWidth <= openTabs.graphLabel.clientWidth &&
@@ -450,15 +532,18 @@ try {
       };
     });
   const viewBeforeToggles = await stableView();
-  for (const [side, label] of [
-    ['graph', 'Toggle node graph controls'],
-    ['canvas', 'Toggle artboard view controls'],
+  for (const [side, toggle, openText, closedText] of [
+    ['graph', graphToggle, 'Graph ▴', 'Graph ▾'],
+    ['canvas', canvasToggle, 'Artboard ▴', 'Artboard ▾'],
   ]) {
-    const toggle = page.getByRole('button', { name: label, exact: true });
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle.textContent(), openText);
     await toggle.press('Enter');
     await page.evaluate(() => new Promise(requestAnimationFrame));
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.textContent(), closedText);
+    assert.equal(await page.locator('[data-zoom="graph"]').isVisible(), true);
+    assert.equal(await page.locator('[data-zoom="canvas"]').isVisible(), true);
     assert.deepEqual(
       await stableView(),
       viewBeforeToggles,
@@ -467,6 +552,7 @@ try {
     await toggle.press('Enter');
     await page.evaluate(() => new Promise(requestAnimationFrame));
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(await toggle.textContent(), openText);
     assert.deepEqual(
       await stableView(),
       viewBeforeToggles,
@@ -474,19 +560,17 @@ try {
     );
   }
   // The collapsed graph tab hugs its controls instead of spanning the panel.
-  const graphToggle = page.getByRole('button', {
-    name: 'Toggle node graph controls',
-    exact: true,
-  });
-  const canvasToggle = page.getByRole('button', {
-    name: 'Toggle artboard view controls',
-    exact: true,
-  });
   await graphToggle.press('Enter');
   await canvasToggle.press('Enter');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.equal(await graphToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await canvasToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await graphToggle.textContent(), 'Graph ▾');
+  assert.equal(await canvasToggle.textContent(), 'Artboard ▾');
+  assert.equal(await page.locator('[data-zoom="graph"]').isVisible(), true);
+  assert.equal(await page.locator('[data-zoom="canvas"]').isVisible(), true);
+  assert.match(await page.locator('[data-zoom="graph"]').textContent(), /^\d+(\.\d+)?%$/);
+  assert.match(await page.locator('[data-zoom="canvas"]').textContent(), /^\d+(\.\d+)?%$/);
   const collapsed = await page.evaluate(() => {
     const graph = document.querySelector('.graph-panel > .graph-toolbar');
     const panel = document.querySelector('.graph-panel');

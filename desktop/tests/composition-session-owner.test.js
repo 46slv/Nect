@@ -436,6 +436,17 @@ test('invalid switch and invalid resize preserve the full project and session st
   assert.equal(serializeCompositionProject(owner.projectSnapshot()), projectBefore);
 });
 
+test('project Composition defaults remain Composition N', () => {
+  const project = migrateLegacyDocumentToCompositionProject(blankDocument());
+  assert.equal(project.compositions[0].name, 'Composition 1');
+  const owner = new CompositionSessionOwner(project, runtime);
+  const added = owner.createComposition();
+  assert.equal(
+    owner.projectSnapshot().compositions.find((item) => item.id === added).name,
+    'Composition 2',
+  );
+});
+
 test('Composition create, rename, resize and delete are project Undo steps', () => {
   const project = migrateLegacyDocumentToCompositionProject(blankDocument());
   const owner = new CompositionSessionOwner(project, runtime);

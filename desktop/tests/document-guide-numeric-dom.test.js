@@ -111,7 +111,7 @@ test('Document and Guide numeric behavior preserves canonical state and ownershi
     return f;
   };
   const activate = (action) => {
-    const toggle = $('[aria-label="Toggle artboard view controls"]');
+    const toggle = $('[aria-label="Toggle artboard display controls"]');
     if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
     $(`[data-action="${action}"]`).click();
   };

@@ -1,7 +1,8 @@
 // Enter a visible view through its real control; never clear hidden/inert or
 // dispatch into a closed panel. Assertions here catch obsolete test setup early.
 export function revealDOMBoundary(document, side) {
-  const name = side === 'graph' ? 'Toggle node graph controls' : 'Toggle artboard view controls';
+  const name =
+    side === 'graph' ? 'Toggle node graph display controls' : 'Toggle artboard display controls';
   const selector = `[aria-label="${name}"]`;
   const toggle = document.querySelector(selector);
   if (!toggle) throw Error(`Missing boundary control: ${name}`);
