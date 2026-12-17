@@ -150,7 +150,10 @@ try {
     assert.ok((await button.textContent()).trim(), `${action} retains its visible text label`);
   }
   const rightBar = page.locator('.workspace-panel-bar-right');
-  const inspectorTrigger = page.getByRole('button', { name: 'Focus Inspector', exact: true });
+  const inspectorTrigger = page.getByRole('button', {
+    name: 'Toggle Inspector panel',
+    exact: true,
+  });
   assert.equal(await inspectorTrigger.getAttribute('aria-expanded'), 'false');
   await page.locator('.canvas-stage').focus();
   await page.mouse.move(0, 0);
@@ -377,7 +380,7 @@ try {
   });
   const portalBeforeSwitch = await page.locator('[data-asset-library]').elementHandle();
   await page.getByRole('searchbox', { name: 'Search assets', exact: true }).focus();
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   assert.equal(
     await page.locator('[data-asset-library]').evaluate((el) => el.hidden && el.inert),
     true,
@@ -388,7 +391,7 @@ try {
   );
   assert.equal(
     await page
-      .getByRole('button', { name: 'Focus Layers', exact: true })
+      .getByRole('button', { name: 'Toggle Layers panel', exact: true })
       .getAttribute('aria-expanded'),
     'true',
   );
@@ -524,7 +527,7 @@ try {
     graph = page.locator('.graph-panel');
   const initialGraph = await graph.boundingBox();
   assert.ok(initialGraph.x <= initial.stage[0], 'Graph extends under the upper creation rail');
-  for (const name of ['Focus Layers', 'Focus Inspector', 'Toggle Alignment panel']) {
+  for (const name of ['Toggle Layers panel', 'Toggle Inspector panel', 'Toggle Alignment panel']) {
     await page.getByRole('button', { name, exact: true }).click();
     same(await state(), initial, `${name} cannot resize or recenter either surface`);
   }
@@ -678,11 +681,11 @@ try {
   await stage.hover();
   await page.mouse.wheel(40, 25);
   const manual = await state();
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   await page.getByRole('button', { name: 'Toggle Assets panel', exact: true }).click();
   same(await state(), manual, 'manual zoom and pan survive open');
   await page.getByRole('button', { name: 'Toggle Assets panel', exact: true }).click();
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   same(await state(), manual, 'manual zoom and pan survive close');
   for (const width of [1600, 1366, 1000, 900]) {
     await page.setViewportSize({ width, height: 960 });
@@ -816,7 +819,7 @@ try {
       assert.equal(await page.evaluate(() => !!document.querySelector(':focus-visible')), true);
       await page.screenshot({ path: out + `/toolbar-${width}-focus.png`, animations: 'disabled' });
     }
-    await page.getByRole('button', { name: 'Focus Inspector', exact: true }).click();
+    await page.getByRole('button', { name: 'Toggle Inspector panel', exact: true }).click();
     await page.getByRole('button', { name: 'Toggle Shared Colors panel', exact: true }).click();
     assert.equal(
       await page.locator('[data-drawer-side=right]').evaluate((el) => el.hidden && el.inert),
@@ -918,10 +921,10 @@ try {
 
   // A valid native numeric draft follows the existing blur/commit policy even
   // when the next click switches drawers; one Undo restores the authored value.
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   const oldWidth = await page.evaluate(() => window.nect.document.width);
   await page.locator('[data-dimension="width"]').fill(String(oldWidth + 11));
-  await page.getByRole('button', { name: 'Focus Inspector', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Inspector panel', exact: true }).click();
   await page.waitForFunction((value) => window.nect.document.width === value, oldWidth + 11);
   assert.equal(await page.locator('.inspector').isVisible(), true);
   await activateCommand(page, 'undo');
@@ -1007,7 +1010,7 @@ try {
   await page.screenshot({ path: out + '/boundary-short-split.png', animations: 'disabled' });
   // The visible Artboard controls address the active Composition, not its selected layer.
   await activateCommand(page, 'add-composition');
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   const projectBefore = await page.evaluate(() => window.nect.projectSnapshot());
   const activeId = await page.evaluate(() => window.nect.activeCompositionId);
   const target = projectBefore.compositions.find((composition) => composition.id === activeId);

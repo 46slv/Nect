@@ -6,23 +6,19 @@ The Assets adapter keeps the existing singleton under `document.body` and aligns
 
 The Colors binding mounts its view after the Assets slot and synchronizes its visibility; it can still attach an existing element for legacy callers. The Alignment binding synchronizes its toolbar pressed state. Adapter refresh runs in reverse declaration order so these updates precede the Assets slot measurement. This preserves the existing order; it is not a general layout policy.
 
-The approved Layers and Inspector prototype declares a fixed co-visible `editing`
-group in `WORKSPACE_SURFACES`. Both sections keep their existing owners and scroll
-independently in the right drawer; the selected rail denotes the focus target and
-either legacy right-side preference opens the stack. The group does not create a
-movable docking system. A right-drawer composition blocks rail, Viewer and sibling
-section transitions before pointer blur; after composition ends the normal input
-owner remains responsible for its existing commit behavior. Physical IME and native
-WebView2 still require separate verification.
+The right rail declares three independent single-panel surfaces in
+`WORKSPACE_SURFACES`: Layers, Alignment and Inspector. Each keeps its existing
+owner and scrollport in the right drawer; the selected rail button toggles only
+its own panel and switches away from any other panel. Layers and Inspector are
+not co-visible, and no splitter handle or split preference exists. A
+right-drawer composition blocks rail, Viewer and transient panel transitions
+before pointer blur; after composition ends the normal input owner remains
+responsible for its existing commit behavior. Physical IME and native WebView2
+still require separate verification.
 
-The same fixed group declares its primary Layers split. The host provides the
-separator and stores only its view preference; it never writes the Session. A
-cancelled gesture or replaced host discards the preview, while a committed size
-is bounded by the available viewport and restored after structural render.
-
-One co-visible right-side declaration may offer a `toolsShelf`. Its optional
-view preference moves the existing creation rail into that section while the
-group is visible, and returns it to the canvas edge otherwise. No additional
+One right-side declaration may offer a `toolsShelf`. Its optional view
+preference moves the existing creation rail into that section while that single
+panel is visible, and returns it to the canvas edge otherwise. No additional
 tool owner or authored state is created; this is not arbitrary surface placement.
 
 Production supplies the Shared Colors controller's view factory to its fixed adapter. The controller's existing HTML projection creates the view for each structural render; the adapter mounts it after the Assets slot inside the app. The controller retains its delegated events and Session ownership. This does not make the view persistent or movable.

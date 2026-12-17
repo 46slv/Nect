@@ -1,9 +1,10 @@
 # Workspace boundary test migration
 
-The reviewed layout keeps left and right drawers mutually exclusive; the approved
-right editing stack shows Layers and Inspector together when requested. Boundary
-controls still open only on request. Tests that previously clicked hidden controls
-must use the visible trigger; changing layout is not permission to bypass inert.
+The reviewed layout keeps left and right drawers mutually exclusive; the right
+rail's Layers, Alignment and Inspector buttons each open one single panel when
+requested. Boundary controls still open only on request. Tests that previously
+clicked hidden controls must use the visible trigger; changing layout is not
+permission to bypass inert.
 
 - **Keep:** editing, document and project integrity, import/export, undo/redo,
   selection, focus/IME, pointer cancellation, retained Assets owner and camera

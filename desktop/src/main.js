@@ -2082,7 +2082,7 @@ function applyArtworkEffect(effectId, target) {
   artworkSelection = new Set();
   selectionHistory.set(history.past.at(-1), priorUI);
   selectionHistory.set(history.doc, selectionSnapshot(true));
-  workspacePanels.select('inspector');
+  if (workspacePanels.active.right !== 'inspector') workspacePanels.select('inspector');
   notify('Effect applied');
   render();
   revealNode(selected);

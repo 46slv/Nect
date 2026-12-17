@@ -13,7 +13,7 @@ function createTestWorkspacePanels({ storage, ...bindings }) {
   return createWorkspacePanels({ storage, adapters: createWorkspaceSurfaceAdapters(bindings) });
 }
 
-const markup = `<div class="workspace"><nav class="tools"></nav><main class="middle"><div class="canvas-wrap"><div class="canvas-stage"></div><div class="node-viewers"></div></div><section class="graph-panel"></section></main><aside class="right"><section class="layers"><div class="panel-head">Layers</div></section><section class="alignment-panel">Align</section><section class="shared-colors-panel">Colors</section><section class="inspector">Inspector</section></aside></div>`;
+const markup = `<div class="workspace"><nav class="tools"></nav><main class="middle"><div class="canvas-wrap"><div class="canvas-stage"></div><div class="node-viewers"></div></div><section class="graph-panel"></section></main><aside class="right"><section class="layers"><div class="panel-head">Layers</div><section class="artboard-settings"><h3>Artboard</h3><label for="artboard-unit">Artboard units</label><select id="artboard-unit"></select><label>Artboard W (px)</label><input type="number" data-dimension="width"><label>Artboard H (px)</label><input type="number" data-dimension="height"></section></section><section class="alignment-panel">Align</section><section class="shared-colors-panel">Colors</section><section class="inspector">Inspector</section></aside></div>`;
 function fixture() {
   const window = new Window();
   const root = window.document.createElement('div');
@@ -297,7 +297,7 @@ test('Viewer mode moves focus out of a suspended Color panel', () => {
   f.window.happyDOM.abort();
 });
 
-test('rapid close, reopen and switch keeps both editing panels interactive', () => {
+test('rapid close, reopen and switch keeps each editing panel interactive', () => {
   const f = fixture();
   const host = f.root.querySelector('[data-drawer-side="right"]');
   const layers = f.root.querySelector('.layers');
@@ -314,47 +314,87 @@ test('rapid close, reopen and switch keeps both editing panels interactive', () 
   assert.equal(host.hidden, false);
   assert.equal(host.inert, false);
   assert.equal(layers.hidden, false);
+  assert.equal(inspector.hidden, true);
   f.controller.select('inspector');
-  assert.equal(layers.hidden, false);
+  assert.equal(layers.hidden, true);
   assert.equal(inspector.hidden, false);
   assert.equal(host.dataset.activePanel, 'inspector');
   assert.equal(f.root.querySelectorAll('.inspector').length, 1);
   assert.equal(f.window.document.activeElement, inspector);
-  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
   assert.equal(trigger.getAttribute('aria-pressed'), 'false');
+  assert.equal(
+    f.root.querySelector('[data-workspace-panel="inspector"]').getAttribute('aria-pressed'),
+    'true',
+  );
   f.window.happyDOM.abort();
 });
 
-test('Layers and Inspector share one stack with independent focus and stable DOM', () => {
+test('Layers, Align and Inspector are independent single toggles with stable DOM', () => {
   const f = fixture();
   const layers = f.root.querySelector('.layers');
   const inspector = f.root.querySelector('.inspector');
+  const align = f.root.querySelector('.alignment-panel');
   const layersButton = f.root.querySelector('[data-workspace-panel="layers"]');
   const inspectorButton = f.root.querySelector('[data-workspace-panel="inspector"]');
+  const alignButton = f.root.querySelector('[data-workspace-panel="align"]');
+  const host = f.root.querySelector('[data-drawer-side="right"]');
   layersButton.click();
   assert.equal(layers.hidden, false);
-  assert.equal(inspector.hidden, false);
+  assert.equal(inspector.hidden, true);
+  assert.equal(align.hidden, true);
   assert.equal(layersButton.getAttribute('aria-expanded'), 'true');
-  assert.equal(inspectorButton.getAttribute('aria-expanded'), 'true');
   assert.equal(layersButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(inspectorButton.getAttribute('aria-expanded'), 'false');
   assert.equal(inspectorButton.getAttribute('aria-pressed'), 'false');
+  const settings = f.root.querySelector('.layers .artboard-settings');
+  assert.ok(settings);
+  assert.equal(settings.closest('[hidden], [inert]'), null);
   layers.scrollTop = 12;
   inspector.scrollTop = 24;
   inspectorButton.click();
   assert.equal(f.root.querySelector('.layers'), layers);
   assert.equal(f.root.querySelector('.inspector'), inspector);
+  assert.equal(layers.hidden, true);
+  assert.equal(inspector.hidden, false);
+  assert.equal(align.hidden, true);
   assert.equal(layers.scrollTop, 12);
   assert.equal(inspector.scrollTop, 24);
   assert.equal(f.window.document.activeElement, inspector);
-  assert.equal(layersButton.getAttribute('aria-expanded'), 'true');
-  assert.equal(inspectorButton.getAttribute('aria-pressed'), 'true');
-  layers.focus();
-  assert.equal(layersButton.getAttribute('aria-pressed'), 'true');
-  layers.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.equal(f.root.querySelector('[data-drawer-side="right"]').hidden, true);
   assert.equal(layersButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(layersButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(inspectorButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(inspectorButton.getAttribute('aria-pressed'), 'true');
+  assert.equal(settings.closest('.layers'), layers, 'Artboard settings stay inside Layers');
+  inspectorButton.click();
+  assert.equal(host.hidden, true);
+  assert.equal(host.inert, true);
   assert.equal(inspectorButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(inspectorButton.getAttribute('aria-pressed'), 'false');
+  assert.equal(f.window.document.activeElement, inspectorButton);
+  alignButton.click();
+  assert.equal(host.hidden, false);
+  assert.equal(align.hidden, false);
+  assert.equal(layers.hidden, true);
+  assert.equal(inspector.hidden, true);
+  assert.equal(alignButton.getAttribute('aria-expanded'), 'true');
+  assert.equal(alignButton.getAttribute('aria-pressed'), 'true');
+  align.click();
+  assert.equal(alignButton.getAttribute('aria-pressed'), 'true');
+  alignButton.click();
+  assert.equal(host.hidden, true);
+  assert.equal(alignButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(alignButton.getAttribute('aria-pressed'), 'false');
+  layersButton.click();
+  layers.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(host.hidden, true);
+  assert.equal(layersButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(alignButton.getAttribute('aria-pressed'), 'false');
   assert.equal(f.window.document.activeElement, layersButton);
+  assert.equal(f.root.querySelector('[data-workspace-split]'), null);
+  assert.equal(f.root.querySelector('.workspace-split-handle'), null);
+  assert.equal(host.dataset.visibleGroup, undefined);
+  assert.equal(host.style.getPropertyValue('--workspace-split-size'), '');
   f.window.happyDOM.abort();
 });
 
@@ -367,197 +407,88 @@ test('Inspector composition blocks rail pointer blur and semantic switching unti
   input.focus();
   input.dispatchEvent(new f.window.CompositionEvent('compositionstart', { bubbles: true }));
   const layersButton = f.root.querySelector('[data-workspace-panel="layers"]');
+  const alignButton = f.root.querySelector('[data-workspace-panel="align"]');
   const down = new f.window.PointerEvent('pointerdown', { bubbles: true, cancelable: true });
   layersButton.dispatchEvent(down);
   assert.equal(down.defaultPrevented, true);
-  const separator = f.root.querySelector('[data-workspace-split]');
-  const splitDown = new f.window.PointerEvent('pointerdown', { bubbles: true, cancelable: true });
-  separator.dispatchEvent(splitDown);
-  assert.equal(splitDown.defaultPrevented, true);
-  const layerAction = f.window.document.createElement('button');
-  let activations = 0;
-  layerAction.addEventListener('click', () => activations++);
-  f.root.querySelector('.layers').append(layerAction);
-  const sectionDown = new f.window.PointerEvent('pointerdown', { bubbles: true, cancelable: true });
-  layerAction.dispatchEvent(sectionDown);
-  layerAction.click();
-  assert.equal(sectionDown.defaultPrevented, true);
-  assert.equal(activations, 0);
+  assert.equal(f.root.querySelector('[data-workspace-split]'), null);
   layersButton.click();
+  alignButton.click();
   f.controller.select('align');
   f.controller.close('inspector');
   assert.equal(f.controller.active.right, 'inspector');
+  assert.equal(f.root.querySelector('.inspector').hidden, false);
+  assert.equal(f.root.querySelector('.layers').hidden, true);
   assert.equal(f.window.document.activeElement, input);
   assert.equal(input.value, '編集中');
   input.dispatchEvent(new f.window.CompositionEvent('compositionend', { bubbles: true }));
-  layerAction.click();
-  assert.equal(activations, 1);
   layersButton.click();
   assert.equal(f.controller.active.right, 'layers');
-  assert.equal(f.root.querySelector('.inspector').hidden, false);
+  assert.equal(f.root.querySelector('.layers').hidden, false);
+  assert.equal(f.root.querySelector('.inspector').hidden, true);
+  f.controller.select('inspector');
   assert.equal(input.value, '編集中');
   f.window.happyDOM.abort();
 });
 
-test('editing split keyboard and interrupted pointer gestures stay view-only and restore preferences', async () => {
+test('legacy split preferences are safely ignored while active selection restores', async () => {
   const win = new Window();
   const root = win.document.createElement('div');
   root.innerHTML = markup;
   win.document.body.append(root);
   const values = new Map([
-    [DRAWER_PREFERENCES_KEY, JSON.stringify({ left: null, right: 'layers', lastSide: 'right' })],
+    [
+      DRAWER_PREFERENCES_KEY,
+      JSON.stringify({
+        left: null,
+        right: 'layers',
+        lastSide: 'right',
+        splits: { editing: 61 },
+        splitMode: 'stack',
+      }),
+    ],
   ]);
   const storage = {
     getItem: (key) => values.get(key),
     setItem: (key, value) => values.set(key, value),
   };
-  const controller = createTestWorkspacePanels({
-    storage,
-    getAssetPanel: () => null,
-    onAssets() {},
-    onAlign() {},
-    onColors() {},
-  });
-  controller.attach(root);
-  await Promise.resolve();
-  const host = root.querySelector('[data-drawer-side="right"]');
-  Object.defineProperty(host, 'clientHeight', { configurable: true, value: 400 });
-  host.getBoundingClientRect = () => ({ top: 100, height: 400 });
-  controller.refresh();
-  let split = root.querySelector('[data-workspace-split]');
-  assert.equal(split.getAttribute('role'), 'separator');
-  assert.equal(split.getAttribute('aria-orientation'), 'horizontal');
-  assert.equal(split.getAttribute('aria-controls'), root.querySelector('.layers').id);
-  assert.equal(Number(split.getAttribute('aria-valuenow')), 38);
-  split.focus();
-  split.dispatchEvent(
-    new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-  );
-  const adjusted = Number(split.getAttribute('aria-valuenow'));
-  assert.ok(adjusted > 38);
-  assert.equal(JSON.parse(values.get(DRAWER_PREFERENCES_KEY)).splits.editing, adjusted);
-  const stored = values.get(DRAWER_PREFERENCES_KEY);
-  Object.defineProperty(host, 'clientHeight', { configurable: true, value: 120 });
-  controller.refresh();
-  assert.notEqual(Number(split.getAttribute('aria-valuenow')), adjusted);
-  assert.equal(values.get(DRAWER_PREFERENCES_KEY), stored);
-  Object.defineProperty(host, 'clientHeight', { configurable: true, value: 400 });
-  controller.refresh();
-  assert.equal(Number(split.getAttribute('aria-valuenow')), adjusted);
-  split.dispatchEvent(
-    new win.PointerEvent('pointerdown', {
-      pointerId: 7,
-      button: 0,
-      isPrimary: true,
-      bubbles: true,
-      clientY: 250,
-    }),
-  );
-  win.document.dispatchEvent(
-    new win.PointerEvent('pointermove', { pointerId: 7, bubbles: true, clientY: 290, buttons: 1 }),
-  );
-  assert.notEqual(Number(split.getAttribute('aria-valuenow')), adjusted);
-  win.document.dispatchEvent(
-    new win.PointerEvent('pointercancel', { pointerId: 7, bubbles: true }),
-  );
-  assert.equal(Number(split.getAttribute('aria-valuenow')), adjusted);
-  assert.equal(values.get(DRAWER_PREFERENCES_KEY), stored);
-  split.dispatchEvent(
-    new win.PointerEvent('pointerdown', {
-      pointerId: 10,
-      button: 0,
-      isPrimary: true,
-      bubbles: true,
-      clientY: 250,
-    }),
-  );
-  win.document.dispatchEvent(
-    new win.PointerEvent('pointermove', { pointerId: 10, bubbles: true, clientY: 290, buttons: 1 }),
-  );
-  controller.select('align');
-  win.document.dispatchEvent(new win.PointerEvent('pointerup', { pointerId: 10, bubbles: true }));
-  assert.equal(JSON.parse(values.get(DRAWER_PREFERENCES_KEY)).splits.editing, adjusted);
-  controller.select('layers');
-  assert.equal(Number(split.getAttribute('aria-valuenow')), adjusted);
-  const storedAfterSwitch = values.get(DRAWER_PREFERENCES_KEY);
-  split.dispatchEvent(
-    new win.PointerEvent('pointerdown', {
-      pointerId: 8,
-      button: 0,
-      isPrimary: true,
-      bubbles: true,
-      clientY: 250,
-    }),
-  );
-  win.document.dispatchEvent(
-    new win.PointerEvent('pointermove', { pointerId: 8, bubbles: true, clientY: 290, buttons: 1 }),
-  );
-  root.innerHTML = markup;
-  controller.attach(root);
-  split = root.querySelector('[data-workspace-split]');
-  win.document.dispatchEvent(
-    new win.PointerEvent('pointermove', { pointerId: 8, bubbles: true, clientY: 320, buttons: 1 }),
-  );
-  win.document.dispatchEvent(new win.PointerEvent('pointerup', { pointerId: 8, bubbles: true }));
-  assert.equal(values.get(DRAWER_PREFERENCES_KEY), storedAfterSwitch);
-  assert.equal(Number(split.getAttribute('aria-valuenow')), adjusted);
-  win.happyDOM.abort();
-});
-
-for (const action of ['click', 'ArrowUp', 'ArrowDown', 'Home', 'End'])
-  test(`clamped split preserves its preferred size on no-op ${action}`, () => {
-    const win = new Window();
-    const root = win.document.createElement('div');
-    root.innerHTML = markup;
-    win.document.body.append(root);
-    const original = JSON.stringify({
-      left: null,
-      right: 'layers',
-      lastSide: 'right',
-      splits: { editing: 38 },
-    });
-    let saved = original;
-    const controller = createTestWorkspacePanels({
-      storage: {
-        getItem: () => saved,
-        setItem: (_key, value) => {
-          saved = value;
-        },
-      },
+  const create = () =>
+    createTestWorkspacePanels({
+      storage,
       getAssetPanel: () => null,
       onAssets() {},
       onAlign() {},
       onColors() {},
     });
-    controller.attach(root);
-    const host = root.querySelector('[data-drawer-side="right"]');
-    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 120 });
-    controller.refresh();
-    const split = root.querySelector('[data-workspace-split]');
-    const clamped = Number(split.getAttribute('aria-valuenow'));
-    assert.notEqual(clamped, 38);
-    if (action === 'click') {
-      split.dispatchEvent(
-        new win.PointerEvent('pointerdown', {
-          pointerId: 9,
-          button: 0,
-          isPrimary: true,
-          bubbles: true,
-        }),
-      );
-      win.document.dispatchEvent(
-        new win.PointerEvent('pointerup', { pointerId: 9, bubbles: true }),
-      );
-    } else
-      split.dispatchEvent(
-        new win.KeyboardEvent('keydown', { key: action, bubbles: true, cancelable: true }),
-      );
-    assert.equal(saved, original);
-    Object.defineProperty(host, 'clientHeight', { configurable: true, value: 400 });
-    controller.refresh();
-    assert.equal(Number(split.getAttribute('aria-valuenow')), 38);
-    win.happyDOM.abort();
+  const controller = create();
+  controller.attach(root);
+  await Promise.resolve();
+  const host = root.querySelector('[data-drawer-side="right"]');
+  assert.equal(controller.active.right, 'layers');
+  assert.equal(root.querySelector('.layers').hidden, false);
+  assert.equal(root.querySelector('.inspector').hidden, true);
+  assert.equal(root.querySelector('.alignment-panel').hidden, true);
+  assert.equal(root.querySelector('[data-workspace-split]'), null);
+  assert.equal(root.querySelector('.workspace-split-handle'), null);
+  assert.equal(host.dataset.visibleGroup, undefined);
+  assert.equal(host.style.getPropertyValue('--workspace-split-size'), '');
+  root.querySelector('[data-workspace-panel="inspector"]').click();
+  assert.deepEqual(JSON.parse(values.get(DRAWER_PREFERENCES_KEY)), {
+    left: null,
+    right: 'inspector',
+    lastSide: 'right',
   });
+  assert.equal(JSON.parse(values.get(DRAWER_PREFERENCES_KEY)).splits, undefined);
+  root.innerHTML = markup;
+  const restored = create();
+  restored.attach(root);
+  await Promise.resolve();
+  assert.equal(restored.active.right, 'inspector');
+  assert.equal(root.querySelector('.inspector').hidden, false);
+  assert.equal(root.querySelector('.layers').hidden, true);
+  assert.equal(root.querySelector('[data-workspace-split]'), null);
+  win.happyDOM.abort();
+});
 
 test('asset portal uses the stable slot origin and retreats without motion', () => {
   const f = fixture();

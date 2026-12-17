@@ -47,7 +47,7 @@ try {
     doc.layers[0].name = '日本語の長いレイヤー名・数字0123456789・確認用';
     window.nect.load(JSON.stringify(doc));
   });
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   const name = page.locator('.layers .layer .name').first();
   assert.match(await name.innerText(), /日本語の長いレイヤー名/);
   assert.match(await name.getAttribute('title'), /数字0123456789/);
