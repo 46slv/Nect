@@ -65,8 +65,9 @@ function verticalMetrics(style, char) {
   const font = style.font,
     scale = style.size / font.unitsPerEm,
     original = font.charToGlyph(char),
-    glyph = verticalGlyph(font, original),
-    substituted = original.index !== glyph.index,
+    // .notdef (index 0) has no vertical alternate; keep its fallback outline.
+    glyph = original.index ? verticalGlyph(font, original) : original,
+    substituted = original.index !== 0 && original.index !== glyph.index,
     sideways = !substituted && (rotatePunctuation.has(char) || !upright(char)),
     metric = font.nectVertical?.metrics[glyph.index];
   return {
@@ -211,8 +212,10 @@ export function layoutText(
     fontId = 'default',
     variation,
     fontFeatures,
+    allowMissingGlyphs = false,
   },
 ) {
+  if (typeof allowMissingGlyphs !== 'boolean') throw Error('Invalid missing glyph policy');
   validateLeading(leading);
   validateTextWrap(textWrap, writingMode);
   if (!['start', 'center', 'end'].includes(alignment)) throw Error('Invalid text alignment');
@@ -279,15 +282,27 @@ export function layoutText(
     !status.suspended && characterPositions?.basis === normalized
       ? characterPositions.styles || {}
       : {};
+  // Each missing character is reported once per normalized code point. Strict
+  // callers still fail; the editor may render the font's .notdef fallback box
+  // while result.error keeps export and silent replacement refused.
+  const missingGlyphs = [];
+  const reportedMissing = new Set();
   const resolved = [...normalized].map((char, index) => {
     const unit = characterPositions?.basis === normalized ? characterPositions.units[index] : null;
     const style = styles[unit?.id] || {};
     const activeFont = style.font ? (style.font === fontId ? font : fonts[style.font]) : font;
     if (!activeFont) throw Error(`Character font ${style.font} is unavailable`);
-    if (char !== '\n' && !activeFont.charToGlyphIndex(char))
-      throw Error(
-        `Missing glyphs in selected font: ${char} (U+${char.codePointAt(0).toString(16).toUpperCase()}). Load a font containing this character.`,
-      );
+    if (char !== '\n' && !activeFont.charToGlyphIndex(char)) {
+      if (!allowMissingGlyphs)
+        throw Error(
+          `Missing glyphs in selected font: ${char} (U+${char.codePointAt(0).toString(16).toUpperCase()}). Load a font containing this character.`,
+        );
+      const codePoint = char.codePointAt(0);
+      if (!reportedMissing.has(codePoint)) {
+        reportedMissing.add(codePoint);
+        missingGlyphs.push({ char, codePoint, sourceIndex: index });
+      }
+    }
     return {
       font: activeFont,
       fontId: style.font || fontId,
@@ -690,9 +705,11 @@ export function layoutText(
       crossAlignment,
       fonts,
       fontId,
+      allowMissingGlyphs,
     });
     return {
       ...normal,
+      missingGlyphs: normal.missingGlyphs || missingGlyphs,
       characters: [],
       characterReason: mappingReason,
       characterSuspended: true,
@@ -854,5 +871,6 @@ export function layoutText(
     characters,
     characterReason: reason,
     characterSuspended: suspended,
+    missingGlyphs,
   };
 }

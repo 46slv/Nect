@@ -7220,7 +7220,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     .join(
       '',
     )}</nav><main class="middle"><div class="canvas-wrap"><div class="canvas-toolbar" role="toolbar" aria-label="Artboard view"><div class="canvas-toolbar-group" role="group" aria-label="Zoom"><button data-action="zoom-out" aria-label="Artboard zoom out" title="Zoom out (−)">−</button><output data-zoom="canvas" aria-label="Artboard zoom"></output><button data-action="zoom-in" aria-label="Artboard zoom in" title="Zoom in (+)">+</button><button data-action="fit" title="Fit artboard (Shift+1)">Fit artboard</button><button data-action="actual-size" title="Actual size: one document unit per CSS pixel (Ctrl/Cmd+1)">100%</button></div><div class="canvas-toolbar-group" role="group" aria-label="Editing aids"><button data-action="snap" class="${aids.snap ? 'active' : ''}" aria-pressed="${aids.snap}" title="Snap to enabled guides, artwork, artboard, grid and 45° directions; hold Alt to bypass">Snap</button><button data-action="align-panel" aria-pressed="${workspacePanels.active.right === 'align'}" title="Show alignment panel">Align</button></div><div class="canvas-toolbar-group" role="group" aria-label="Grid and guides"><button data-action="grid-panel" aria-expanded="${gridOpen}">Grid</button><button data-action="layout-panel" aria-expanded="${layoutOpen}">Layout Grid</button><button data-action="guides-panel" aria-expanded="${guidesOpen}">Guides</button></div><span data-artboard-size aria-label="Artboard size">${formatDocumentLength(doc.width, artboardUnit)} &#215; ${formatDocumentLength(doc.height, artboardUnit)} ${artboardUnit}</span>${penDraft ? '<button data-pen-finish>Finish path</button><button data-pen-cancel>Cancel path</button>' : ''}</div>${gridPanel()}${layoutOpen ? `<section class="guides-panel" aria-label="Layout Grid">${layoutPanel()}</section>` : ''}${guidesPanel()}<div class="canvas-stage" tabindex="0" aria-label="Artboard viewport" aria-describedby="canvas-navigation-hint" title="Wheel: pan · Alt or Ctrl/Cmd+wheel: zoom · Space or middle drag: pan; Select blank drag: bounds overlap; Shift adds"><svg class="artboard" viewBox="0 0 ${doc.width} ${doc.height}" aria-label="Artwork canvas">${gridOverlay()}${results
-    .filter(([x, r]) => layerShown(x) && r.path && !r.error)
+    .filter(([x, r]) => layerShown(x) && r.path)
     .map(([x, r]) => layerShape(x, r.path))
     .join(
       '',
@@ -8447,11 +8447,7 @@ function canvasOverlay(n, result) {
           const l = history.doc.layers.find((l) => l.id === id);
           if (!l || !layerShown(l)) return '';
           const r = id === activeLayer ? result : evaluate(l, fonts, history.doc.imageAssets);
-          if (
-            !r.path ||
-            r.error ||
-            (r.path.kind !== 'image' && !r.path.contours.some((c) => c.points.length))
-          )
+          if (!r.path || (r.path.kind !== 'image' && !r.path.contours.some((c) => c.points.length)))
             return '';
           const b = pathBounds(r.path);
           return `<rect class="guide artwork-selection" data-artwork-selection="${esc(id)}" x="${b[0][0]}" y="${b[1][0]}" width="${b[0][2] - b[0][0]}" height="${b[1][2] - b[1][0]}" stroke-dasharray="5 4"/>`;
@@ -8654,7 +8650,7 @@ function drawCanvas() {
       .filter((x) => layerShown(x))
       .map((x) => {
         const value = x === l ? r : evaluate(x, fonts, display.imageAssets, display);
-        return value.path && !value.error ? layerShape(x, value.path) : '';
+        return value.path ? layerShape(x, value.path) : '';
       })
       .join('') +
     guidesOverlay() +
@@ -13636,7 +13632,7 @@ function beginCanvasTextEdit(layerId, event) {
 }
 function canvasTextContext(result = renderEvaluation) {
   // Geometry must read the displayed draft; current() deliberately owns committed authoring targets.
-  if (!canvasTextEdit || result?.error || displayLayer().id !== canvasTextEdit.layerId) return null;
+  if (!canvasTextEdit || !result?.path || displayLayer().id !== canvasTextEdit.layerId) return null;
   const n = displayLayer().nodes.find((n) => n.id === canvasTextEdit.nodeId);
   if (!n) return null;
   const occurrence =
@@ -13829,6 +13825,11 @@ function stageTextInput(el, transaction) {
     for (const field of app.querySelectorAll('textarea[data-text]'))
       if (field !== el && field.dataset.text === el.dataset.text) field.value = el.value;
     updateCanvas(true);
+    // Missing glyphs render as .notdef boxes rather than erasing the artwork;
+    // keep the actionable font message visible in the always-present status bar.
+    const previewError = renderEvaluation?.error;
+    if (previewError) notify(previewError, true);
+    else if (/^Missing glyphs in selected font/.test(message)) notify('Ready');
     return true;
   } catch (error) {
     notify(error.message, true);
@@ -14726,7 +14727,8 @@ app.addEventListener('change', async (e) => {
       textDrafts.delete(d.text);
       textPreview = null;
       if (el.classList.contains('canvas-text-editor')) canvasTextEdit = null;
-      notify('Updated');
+      const committed = evaluate(current(), fonts, history.doc.imageAssets, history.doc);
+      notify(committed.error || 'Updated', !!committed.error);
     } catch (error) {
       notify(error.message, true);
     }
@@ -18921,6 +18923,7 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       e.stopImmediatePropagation();
       render();
+      if (/^Missing glyphs in selected font/.test(message)) notify('Ready');
       return;
     }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

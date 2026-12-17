@@ -2968,6 +2968,10 @@ export function evaluate(
       if (outputEvaluated) return;
       try {
         result.path = run(layer.output);
+        if (!result.error) {
+          const missing = [...textLayouts.values()].find((layout) => layout?.missingGlyphError);
+          if (missing) result.error = missing.missingGlyphError;
+        }
       } catch (e) {
         result.error = e.message;
         if (e.code) result.errorCode = e.code;

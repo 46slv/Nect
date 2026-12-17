@@ -261,7 +261,12 @@ test('selected typography UI: range capture, atomic font/size/width, mixed/inher
   const uncovered = structuredClone(doc);
   uncovered.layers[0].nodes[0].text = 'A日';
   win.nect.load(JSON.stringify(uncovered));
-  assert.match(win.nect.evaluate().error, /Missing glyphs/);
+  const missingGlyphPreview = win.nect.evaluate();
+  assert.match(missingGlyphPreview.error, /Missing glyphs/);
+  assert.ok(
+    missingGlyphPreview.path?.contours?.length,
+    'missing glyphs keep placeholder outlines drawable instead of erasing the artwork',
+  );
   range(1, 2);
   assert.equal(field('font').disabled, false);
   importFont();
