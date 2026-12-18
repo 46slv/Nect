@@ -160,14 +160,12 @@ mod tests {
             && option_env!("GITHUB_ACTIONS") == Some("true")
             && option_env!("GITHUB_SHA").is_some_and(is_release_commit);
         assert_eq!(identity.is_release_build, expected);
-        if expected {
-            assert_eq!(
-                identity.short_commit.as_deref(),
-                identity.commit.map(|commit| &commit[..8])
-            );
-        } else {
-            assert!(identity.short_commit.is_none());
-        }
+        let expected_short_commit = (option_env!("GITHUB_ACTIONS") == Some("true"))
+            .then(|| option_env!("GITHUB_SHA"))
+            .flatten()
+            .filter(|commit| is_release_commit(commit))
+            .map(|commit| &commit[..8]);
+        assert_eq!(identity.short_commit.as_deref(), expected_short_commit);
         let isolated =
             BuildIdentity::compiled("com.nect.svg", Some(env!("CARGO_PKG_VERSION")), true);
         assert!(!isolated.is_release_build);
