@@ -28,6 +28,7 @@ use tauri::Manager;
 mod system_fonts;
 use acceptance_storage::RunStorage;
 mod recovery_storage;
+mod updater;
 use recovery_storage::{
     acknowledge_recovery, begin_recovery, list_recovery, read_recovery, write_recovery, Recovery,
 };
@@ -219,6 +220,15 @@ fn acceptance_window(
 }
 
 fn run() -> Result<(), String> {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = updater::cleanup_update_leftovers(&exe);
+    }
+    // The replacement helper exits just after starting this fresh process;
+    // remove its temporary image copy shortly after startup.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        updater::cleanup_stale_update_helpers();
+    });
     let requested = std::env::var_os(acceptance_storage::ROOT_ENV);
     #[cfg(feature = "recovery-acceptance-test")]
     recovery_acceptance_gate::require_isolation(requested.is_some())?;
@@ -254,6 +264,9 @@ fn run() -> Result<(), String> {
         .manage(Recovery::default())
         .invoke_handler(tauri::generate_handler![
             build_identity::query_build_identity,
+            updater::check_for_update,
+            updater::apply_portable_update,
+            updater::open_release_page,
             open_document,
             open_svg_source,
             asset_library::list_asset_folders,
@@ -326,6 +339,16 @@ fn run() -> Result<(), String> {
 }
 
 fn main() {
+    let mut args = std::env::args_os();
+    let _program = args.next();
+    if args.next().as_deref() == Some(std::ffi::OsStr::new(updater::HELPER_FLAG)) {
+        let rest: Vec<_> = args.collect();
+        if let Err(error) = updater::run_apply_update_helper(&rest) {
+            eprintln!("Nect SVG update helper failed: {error}");
+            std::process::exit(3);
+        }
+        return;
+    }
     if let Err(error) = run() {
         eprintln!("Nect SVG startup failed: {error}");
         std::process::exit(2);
