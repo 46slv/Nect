@@ -21,7 +21,8 @@ const canvasActions = new Set([
   'guides-panel',
 ]);
 export async function revealBoundary(page, side) {
-  const label = side === 'graph' ? 'Toggle node graph controls' : 'Toggle artboard view controls';
+  const label =
+    side === 'graph' ? 'Toggle node graph display controls' : 'Toggle artboard display controls';
   const toggle = page.getByRole('button', { name: label, exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.press('Enter');
 }

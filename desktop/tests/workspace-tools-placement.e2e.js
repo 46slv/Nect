@@ -27,6 +27,7 @@ await page.addInitScript(() => {
   }
 });
 const tools = page.locator('.tools');
+const layers = page.locator('[data-drawer-side="right"] .layers');
 const inspector = page.locator('[data-drawer-side="right"] .inspector');
 const placement = page.locator('[data-workspace-tools-placement]');
 const inspectorRail = page.locator('[data-workspace-panel="inspector"]');
@@ -236,6 +237,18 @@ try {
     true,
   );
   await layersRail.click();
+  assert.equal(await layersRail.getAttribute('aria-pressed'), 'true');
+  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'false');
+  assert.equal(await inspector.isVisible(), false);
+  assert.equal(
+    await tools.evaluate((element) => element.parentElement.classList.contains('canvas-wrap')),
+    true,
+    'the single Layers panel does not display the Inspector tools shelf',
+  );
+  await inspectorRail.click();
+  assert.equal(await layersRail.getAttribute('aria-pressed'), 'false');
+  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'true');
+  assert.equal(await layers.isVisible(), false);
   assert.equal(
     await tools.evaluate((element) => element.parentElement.classList.contains('inspector')),
     true,

@@ -242,7 +242,10 @@ const checkPaletteTopLayout = async () => {
   assert.equal(layout.buttons, 0, 'Live controls have no Preview/Apply gate');
 };
 const checkGraphToolbar = async (width) => {
-  const toggle = page.getByRole('button', { name: 'Toggle node graph controls', exact: true });
+  const toggle = page.getByRole('button', {
+    name: 'Toggle node graph display controls',
+    exact: true,
+  });
   const extras = page.locator('#boundary-graph-extras');
   const actions = [
     'find-node',

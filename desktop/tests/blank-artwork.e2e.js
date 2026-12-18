@@ -73,6 +73,19 @@ try {
   assert.equal(launch.layers[0].nodes[0].type, 'Output');
   assert.equal(await page.locator('.shape').count(), 0);
   assert.equal(await page.locator('[data-action="add-layer"]').count(), 0);
+  const preservedLayer = await page.evaluate(async () => {
+    const { blankDocument, serialize } = await import('/src/core.js');
+    const savedDocument = blankDocument();
+    savedDocument.layers[0].name = 'Composition 1';
+    window.nect.load(serialize(savedDocument));
+    return JSON.stringify(window.nect.document);
+  });
+  assert.equal(JSON.parse(preservedLayer).layers[0].name, 'Composition 1');
+  assert.equal(await page.locator('.graph-layer-name').textContent(), 'Graph · Composition 1');
+  assert.equal(
+    await page.locator('[data-action="add-composition"]').textContent(),
+    'Add composition',
+  );
   // Existing demo-shaped documents remain valid user files and explicit fixtures.
   const demoFixture = await page.evaluate(async () => {
     const { document, serialize } = await import('/src/core.js');
@@ -102,6 +115,8 @@ try {
     empty = JSON.parse(blank),
     emptyLayer = empty.layers[0];
   assert.equal(empty.layers.length, 1);
+  assert.equal(emptyLayer.name, 'Layer 1');
+  assert.equal(await page.locator('.graph-layer-name').textContent(), 'Graph · Layer 1');
   assert.equal(emptyLayer.nodes.length, 1);
   assert.equal(emptyLayer.nodes[0].type, 'Output');
   assert.equal(emptyLayer.allowEmptyOutput, true);
@@ -264,7 +279,13 @@ try {
     d = JSON.parse(appended);
   assert.equal(d.layers.length, 2);
   assert.deepEqual(d.layers[0], JSON.parse(prior).layers[0]);
+  assert.equal(d.layers[1].name, 'Layer 2');
   assert.equal(d.layers[1].nodes.length, 1);
+  assert.equal(
+    await page.locator('.status .message').innerText(),
+    'Added blank layer · Output is empty',
+  );
+  assert.equal(await page.locator('.graph-layer-name').textContent(), 'Graph · Layer 2');
   assert.equal(await page.locator('.shape').count(), 0);
   await ensureWorkspacePanel(page, 'layers');
   await page.locator(`[data-select-layer="${d.layers[1].id}"]`).click();

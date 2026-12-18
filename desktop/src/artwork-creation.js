@@ -110,7 +110,7 @@ export function appendPenArtwork(doc, draft) {
 /** Append an intentional blank composition with candidate-only validation. */
 export function appendBlankComposition(doc, { name } = {}) {
   assertArtworkDocument(doc);
-  if (name === undefined) name = `Composition ${doc.layers.length + 1}`;
+  if (name === undefined) name = `Layer ${doc.layers.length + 1}`;
   if (typeof name !== 'string' || name.length > 100000) throw Error('Invalid composition name');
   const artwork = blankLayer(name),
     candidate = candidateDocument(doc);

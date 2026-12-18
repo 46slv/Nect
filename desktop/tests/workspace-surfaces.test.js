@@ -29,47 +29,25 @@ test('invalid registration fails before DOM and preference mutation', () => {
     [WORKSPACE_SURFACES, { ...adapters, unknown: adapters.layers }],
     [
       WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'inspector' ? { ...entry, coVisible: 'other' } : entry,
-      ),
-      adapters,
-    ],
-    [
-      WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'inspector' ? { ...entry, selector: '.layers' } : entry,
-      ),
-      adapters,
-    ],
-    [
-      WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'layers' ? { ...entry, split: { ...entry.split, minPixels: 0 } } : entry,
-      ),
-      adapters,
-    ],
-    [
-      WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'inspector'
-          ? { ...entry, split: { defaultPercent: 38, minPixels: 80, label: 'Inspector' } }
-          : entry,
-      ),
-      adapters,
-    ],
-    [
-      WORKSPACE_SURFACES.map((entry) =>
         entry.id === 'inspector' ? { ...entry, toolsShelf: '' } : entry,
       ),
       adapters,
     ],
     [
       WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'layers' ? { ...entry, toolsShelf: 'Layers' } : entry,
+        entry.id === 'inspector' ? { ...entry, selector: undefined } : entry,
       ),
       adapters,
     ],
     [
       WORKSPACE_SURFACES.map((entry) =>
-        entry.id === 'colors'
-          ? { ...entry, selector: '.shared-colors-panel', coVisible: 'editing' }
-          : entry,
+        entry.id === 'colors' ? { ...entry, toolsShelf: 'Colors' } : entry,
+      ),
+      adapters,
+    ],
+    [
+      WORKSPACE_SURFACES.map((entry) =>
+        entry.id === 'assets' ? { ...entry, toolsShelf: 'Assets' } : entry,
       ),
       adapters,
     ],
@@ -88,6 +66,21 @@ test('invalid registration fails before DOM and preference mutation', () => {
   assert.equal(root.innerHTML, before);
   assert.equal(writes, 0);
   win.happyDOM.abort();
+});
+
+test('right rail keeps three independent single-panel declarations without split state', () => {
+  const right = WORKSPACE_SURFACES.filter((entry) => entry.side === 'right');
+  assert.deepEqual(
+    right.map((entry) => [entry.id, entry.label, entry.selector]),
+    [
+      ['layers', 'Toggle Layers panel', '.layers'],
+      ['align', 'Toggle Alignment panel', '.alignment-panel'],
+      ['inspector', 'Toggle Inspector panel', '.inspector'],
+    ],
+  );
+  assert.ok(WORKSPACE_SURFACES.every((entry) => !('coVisible' in entry) && !('split' in entry)));
+  assert.equal(right.filter((entry) => entry.toolsShelf).length, 1);
+  assert.equal(right.find((entry) => entry.id === 'inspector').toolsShelf, 'Inspector');
 });
 
 test('portal hide, viewer suspend and retreat preserve live owner and Session', async () => {

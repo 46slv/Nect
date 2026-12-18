@@ -268,7 +268,7 @@ test('Pen finish shortcuts leave native menu activation intact', async (rawT) =>
       async () => {
         await start(2, pressed);
         const toolbar = $('.graph-toolbar'),
-          toggle = toolbar.querySelector('[aria-label="Toggle node graph controls"]'),
+          toggle = toolbar.querySelector('[aria-label="Toggle node graph display controls"]'),
           before = state(),
           projectBefore = win.nect.projectSnapshot(),
           documentBefore = saved(),

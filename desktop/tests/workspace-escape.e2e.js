@@ -23,9 +23,12 @@ const errors = [];
 const cases = [];
 page.on('pageerror', (error) => errors.push(error.message));
 const inspectorTrigger = page.locator('[data-workspace-panel="inspector"]');
-const graphTrigger = page.getByRole('button', { name: 'Toggle node graph controls', exact: true });
+const graphTrigger = page.getByRole('button', {
+  name: 'Toggle node graph display controls',
+  exact: true,
+});
 const viewTrigger = page.getByRole('button', {
-  name: 'Toggle artboard view controls',
+  name: 'Toggle artboard display controls',
   exact: true,
 });
 const focused = (locator) => locator.evaluate((el) => el === document.activeElement);

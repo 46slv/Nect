@@ -605,7 +605,7 @@ export function node(type, x = 40, y = 40) {
     ...(['Composition Reference', 'SVG'].includes(type) ? { compositionReference: null } : {}),
   };
 }
-export function layer(name = 'Composition 1') {
+export function layer(name = 'Layer 1') {
   let a = node('Circle', 40, 50),
     b = node('Rectangle', 40, 460),
     op = node('Boolean', 330, 50),
@@ -637,7 +637,7 @@ export function document() {
   };
 }
 // Keep document()/layer() as the existing explicit Boolean demo factories.
-export function blankLayer(name = 'Composition 1') {
+export function blankLayer(name = 'Layer 1') {
   const output = node('Output', 40, 50);
   return {
     id: uid('layer'),
@@ -2968,6 +2968,10 @@ export function evaluate(
       if (outputEvaluated) return;
       try {
         result.path = run(layer.output);
+        if (!result.error) {
+          const missing = [...textLayouts.values()].find((layout) => layout?.missingGlyphError);
+          if (missing) result.error = missing.missingGlyphError;
+        }
       } catch (e) {
         result.error = e.message;
         if (e.code) result.errorCode = e.code;
@@ -7927,7 +7931,7 @@ export class CommandSession {
       else if (type === 'create-blank-layer')
         result = appendBlankComposition(candidate, { name: payload.name });
       else if (type === 'create-demo-layer') {
-        const created = layer(payload.name ?? `Composition ${candidate.layers.length + 1}`);
+        const created = layer(payload.name ?? `Layer ${candidate.layers.length + 1}`);
         candidate.layers.push(created);
         result = { layerId: created.id, nodeId: created.nodes[0].id };
       } else if (type === 'delete-layer') result = removeArtworkLayer(candidate, payload.layerId);

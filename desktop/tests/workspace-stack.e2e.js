@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { blankDocument, blankLayer, connect, node, serialize } from '../src/core.js';
+import { revealBoundary } from './helpers/boundary-controls.js';
 
 const output = resolve('test-results/workspace-stack');
 await mkdir(output, { recursive: true });
@@ -22,7 +23,12 @@ await page.addInitScript(() => {
   if (!sessionStorage.getItem('stack-test-seeded')) {
     localStorage.setItem(
       'nect.workspace-drawers.v1',
-      JSON.stringify({ left: null, right: 'layers', lastSide: 'right' }),
+      JSON.stringify({
+        left: null,
+        right: 'layers',
+        lastSide: 'right',
+        splits: { editing: 61 },
+      }),
     );
     sessionStorage.setItem('stack-test-seeded', 'yes');
   }
@@ -35,257 +41,235 @@ text.text = 'A';
 layer.nodes.unshift(text, fill);
 connect(layer, text.id, fill.id, 'path');
 connect(layer, fill.id, layer.output, 'path');
-for (let i = 0; i < 8; i++) doc.layers.push(blankLayer(`Extra ${i + 1}`));
+for (let i = 0; i < 30; i++) doc.layers.push(blankLayer(`Extra ${i + 1}`));
 const layers = page.locator('[data-drawer-side="right"] .layers');
 const inspector = page.locator('[data-drawer-side="right"] .inspector');
+const align = page.locator('.alignment-panel');
 const layersRail = page.locator('[data-workspace-panel="layers"]');
 const inspectorRail = page.locator('[data-workspace-panel="inspector"]');
 const alignRail = page.locator('[data-workspace-panel="align"]');
+const rightDrawer = page.locator('[data-drawer-side="right"]');
+const toolbarAlign = page.locator('.canvas-toolbar [data-action="align-panel"]');
 const snapshot = () => page.evaluate(() => window.nect.projectSnapshot());
 const command = () => page.evaluate(() => window.nect.commandState);
-const visibleStack = async () => {
-  // A composition commit can schedule a structural render between separate
-  // Playwright reads. Check both panes and their rails in the same DOM turn.
-  const observed = await page.waitForFunction(() => {
-    const a = document.querySelector('[data-drawer-side="right"] .layers'),
-      b = document.querySelector('[data-drawer-side="right"] .inspector'),
-      aRail = document.querySelector('[data-workspace-panel="layers"]'),
-      bRail = document.querySelector('[data-workspace-panel="inspector"]');
-    const visible = (el) =>
-      el && getComputedStyle(el).visibility === 'visible' && el.getClientRects().length > 0;
-    if (
-      !visible(a) ||
-      !visible(b) ||
-      aRail?.getAttribute('aria-expanded') !== 'true' ||
-      bRail?.getAttribute('aria-expanded') !== 'true'
-    )
-      return false;
-    const first = a.getBoundingClientRect(),
-      second = b.getBoundingClientRect();
-    if (
-      first.width <= 100 ||
-      second.width <= 100 ||
-      first.height <= 40 ||
-      second.height <= 40 ||
-      first.y + first.height > second.y + 1
-    )
-      return false;
-    return { a: first.toJSON(), b: second.toJSON() };
+const preference = () =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('nect.workspace-drawers.v1')));
+const panelState = () =>
+  page.evaluate(() => {
+    const host = document.querySelector('[data-drawer-side="right"]');
+    const panel = (selector) => {
+      const element = document.querySelector(selector);
+      const style = getComputedStyle(element);
+      return {
+        hidden: element.hidden,
+        visible: !element.hidden && style.display !== 'none' && element.getClientRects().length > 0,
+      };
+    };
+    return {
+      drawer: { hidden: host.hidden, inert: host.inert },
+      layers: panel('.layers'),
+      inspector: panel('.inspector'),
+      align: panel('.alignment-panel'),
+      split: document.querySelector('[data-workspace-split], .workspace-split-handle') !== null,
+      splitSize: host.style.getPropertyValue('--workspace-split-size'),
+      visibleGroup: host.dataset.visibleGroup ?? null,
+      buttons: [...document.querySelectorAll('.workspace-panel-bar-right button')].map(
+        (button) => ({
+          id: button.dataset.workspacePanel,
+          label: button.getAttribute('aria-label'),
+          expanded: button.getAttribute('aria-expanded'),
+          pressed: button.getAttribute('aria-pressed'),
+        }),
+      ),
+    };
   });
-  const { a, b } = await observed.jsonValue();
-  await observed.dispose();
-  assert.ok(a.width > 100 && b.width > 100 && a.height > 40 && b.height > 40);
-  assert.ok(a.y + a.height <= b.y + 1, 'Layers precedes Inspector without overlapping');
+// The Artboard boundary bar floats over the drawer's bottom-right corner. An
+// open panel's scrollport must stop above that bar so its lowest controls stay
+// hit-testable instead of being intercepted by the boundary chrome.
+const assertBoundaryClearance = async (selector, label) => {
+  const panel = page.locator(`[data-drawer-side="right"] ${selector}`);
+  await panel.waitFor({ state: 'visible' });
+  const report = await panel.evaluate((element) => {
+    const bar = document.querySelector('.graph-panel > .canvas-toolbar').getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.right - 24, rect.bottom - 6);
+    return {
+      bottom: rect.bottom,
+      barTop: bar.top,
+      bottomRightHit: !!hit && (element === hit || element.contains(hit)),
+    };
+  });
+  assert.ok(
+    report.bottom <= report.barTop + 1,
+    `${label}: ${selector} scrollport clears the artboard boundary bar: ${JSON.stringify(report)}`,
+  );
+  assert.equal(
+    report.bottomRightHit,
+    true,
+    `${label}: ${selector} bottom-right content stays hit-testable: ${JSON.stringify(report)}`,
+  );
 };
 try {
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173');
   await page.waitForFunction(() => window.nect);
   await page.evaluate((data) => window.nect.load(data), serialize(doc));
-  await visibleStack();
+  // Legacy split data is ignored while the active panel still restores alone.
+  const initial = await panelState();
+  assert.deepEqual(
+    initial.buttons.map((button) => [button.id, button.label]),
+    [
+      ['layers', 'Toggle Layers panel'],
+      ['align', 'Toggle Alignment panel'],
+      ['inspector', 'Toggle Inspector panel'],
+    ],
+  );
+  assert.deepEqual(
+    initial.buttons.map((button) => button.pressed),
+    ['true', 'false', 'false'],
+  );
+  assert.deepEqual(
+    initial.buttons.map((button) => button.expanded),
+    ['true', 'false', 'false'],
+  );
+  assert.deepEqual(initial.drawer, { hidden: false, inert: false });
+  assert.deepEqual(initial.layers, { hidden: false, visible: true });
+  assert.deepEqual(initial.inspector, { hidden: true, visible: false });
+  assert.deepEqual(initial.align, { hidden: true, visible: false });
+  assert.equal(initial.split, false);
+  assert.equal(initial.splitSize, '');
+  assert.equal(initial.visibleGroup, null);
+  assert.equal(await page.locator('[data-workspace-split], .workspace-split-handle').count(), 0);
+  assert.equal(
+    await rightDrawer.evaluate((host) =>
+      getComputedStyle(host).getPropertyValue('--workspace-split-size').trim(),
+    ),
+    '',
+  );
   const before = await snapshot();
   const beforeCommand = await command();
-  const separator = page.locator('[data-workspace-split="editing"]');
-  assert.equal(await separator.getAttribute('role'), 'separator');
-  assert.equal(await separator.getAttribute('aria-controls'), await layers.getAttribute('id'));
-  const initialHeight = (await layers.boundingBox()).height;
-  await separator.focus();
-  await page.keyboard.press('ArrowDown');
-  assert.ok((await layers.boundingBox()).height > initialHeight);
-  const keyboardSize = Number(await separator.getAttribute('aria-valuenow'));
-  const beforeCancelPreference = await page.evaluate(() =>
-    localStorage.getItem('nect.workspace-drawers.v1'),
-  );
-  let splitBox = await separator.boundingBox();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 45);
-  assert.notEqual(Number(await separator.getAttribute('aria-valuenow')), keyboardSize);
-  await page.keyboard.press('Escape');
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), keyboardSize);
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('nect.workspace-drawers.v1')),
-    beforeCancelPreference,
-  );
-  await page.mouse.up();
-  splitBox = await separator.boundingBox();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 35);
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), keyboardSize);
-  await page.mouse.up();
-  splitBox = await separator.boundingBox();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 35);
-  await page.mouse.up();
-  let pointerSize = Number(await separator.getAttribute('aria-valuenow'));
-  assert.ok(pointerSize > keyboardSize);
-  assert.equal(
-    await page.evaluate(
-      () => JSON.parse(localStorage.getItem('nect.workspace-drawers.v1')).splits.editing,
-    ),
-    pointerSize,
-  );
-  splitBox = await separator.boundingBox();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 30);
-  await page.keyboard.press('Tab');
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), pointerSize);
-  let reachedAlign = false;
-  for (let i = 0; i < 100; i++) {
-    if (await alignRail.evaluate((element) => element === document.activeElement)) {
-      reachedAlign = true;
-      break;
-    }
-    await page.keyboard.press('Tab');
-  }
-  assert.equal(reachedAlign, true, 'Alignment rail is reachable by keyboard');
-  await page.keyboard.press('Enter');
-  await page.mouse.up();
-  assert.equal(await page.locator('.alignment-panel').isVisible(), true);
-  assert.equal(
-    await page.evaluate(
-      () => JSON.parse(localStorage.getItem('nect.workspace-drawers.v1')).splits.editing,
-    ),
-    pointerSize,
-  );
-  await layersRail.click();
-  await visibleStack();
-  assert.deepEqual(await snapshot(), before);
-  assert.deepEqual(await command(), beforeCommand);
-  assert.equal(await layersRail.getAttribute('aria-pressed'), 'true');
-  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'false');
-  assert.equal(await layersRail.getAttribute('aria-controls'), await layers.getAttribute('id'));
-  assert.equal(
-    await inspectorRail.getAttribute('aria-controls'),
-    await inspector.getAttribute('id'),
-  );
-  await page.screenshot({ path: resolve(output, 'initial.png'), animations: 'disabled' });
-  await page.evaluate(() => {
-    window.savedLayers = document.querySelector('[data-drawer-side="right"] .layers');
-    window.savedInspector = document.querySelector('[data-drawer-side="right"] .inspector');
-    window.savedLayers.scrollTop = 80;
-    window.savedInspector.scrollTop = 90;
-  });
-  const scroll = await page.evaluate(() => [
-    window.savedLayers.scrollTop,
-    window.savedInspector.scrollTop,
-  ]);
-  assert.ok(scroll[0] > 0 && scroll[1] > 0, 'both panels independently scroll');
-  await inspectorRail.click();
-  await visibleStack();
-  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'true');
-  assert.equal(await layersRail.getAttribute('aria-pressed'), 'false');
-  assert.deepEqual(
-    await page.evaluate(() => [
-      window.savedLayers === document.querySelector('[data-drawer-side="right"] .layers'),
-      window.savedInspector === document.querySelector('[data-drawer-side="right"] .inspector'),
-      window.savedLayers.scrollTop,
-      window.savedInspector.scrollTop,
-    ]),
-    [true, true, ...scroll],
-  );
-  assert.equal(await inspector.evaluate((element) => element === document.activeElement), true);
-  assert.deepEqual(await snapshot(), before);
-  assert.deepEqual(await command(), beforeCommand);
-  await page.screenshot({ path: resolve(output, 'wide.png'), animations: 'disabled' });
-  await layers.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  await inspector.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  for (const [width, height, name] of [
-    [620, 820, 'narrow'],
-    [1200, 620, 'short'],
-  ]) {
-    await page.setViewportSize({ width, height });
-    await visibleStack();
-    await page.screenshot({ path: resolve(output, `${name}.png`), animations: 'disabled' });
-  }
-  await separator.focus();
-  await page.keyboard.press('Home');
-  assert.equal(
-    await separator.getAttribute('aria-valuenow'),
-    await separator.getAttribute('aria-valuemin'),
-  );
-  assert.ok((await layers.boundingBox()).height >= 79);
-  assert.ok((await inspector.boundingBox()).height >= 79);
-  await page.keyboard.press('End');
-  assert.equal(
-    await separator.getAttribute('aria-valuenow'),
-    await separator.getAttribute('aria-valuemax'),
-  );
-  assert.ok((await layers.boundingBox()).height >= 79);
-  assert.ok((await inspector.boundingBox()).height >= 79);
-  pointerSize = Number(await separator.getAttribute('aria-valuenow'));
-  const viewerOutput = inspector.locator('select[aria-label="Viewer public output"]');
-  const viewerDetails = viewerOutput.locator('xpath=ancestor::details[1]');
-  if (!(await viewerDetails.evaluate((element) => element.open)))
-    await viewerDetails.locator('summary').click();
-  for (const [port, control] of [
-    [layers, layers.locator('[data-dimension="height"]')],
-    [inspector, viewerOutput],
-  ]) {
-    await port.hover();
-    await page.mouse.wheel(0, 10000);
-    await page.waitForTimeout(100);
-    const firstRect = await control.boundingBox();
-    const portRect = await port.boundingBox();
-    await port.hover();
-    await page.mouse.wheel(
-      0,
-      firstRect.y + firstRect.height / 2 - (portRect.y + portRect.height / 2),
-    );
-    await page.waitForTimeout(100);
-    const rect = await control.boundingBox();
-    assert.equal(
-      await control.evaluate((element) => {
-        const r = element.getBoundingClientRect();
-        return [0.1, 0.5, 0.9].every(
-          (fraction) =>
-            document.elementFromPoint(r.x + r.width * fraction, r.y + r.height / 2) === element,
-        );
-      }),
-      true,
-      'last control is not covered by another surface',
-    );
-    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    assert.equal(await control.evaluate((element) => element === document.activeElement), true);
-    if (await control.evaluate((element) => element.tagName === 'SELECT'))
-      await page.keyboard.press('Escape');
-  }
-  assert.deepEqual(await snapshot(), before);
-  assert.deepEqual(await command(), beforeCommand);
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await layers.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  const layerRevision = (await command()).expectedRevision;
-  await layers.locator('[data-visible]').first().click();
-  assert.equal((await command()).expectedRevision, layerRevision + 1);
-  assert.notDeepEqual(await snapshot(), before);
+  const settings = layers.locator('.artboard-settings');
+  assert.equal(await settings.isVisible(), true);
+  assert.match(await settings.innerText(), /Artboard units/);
+  assert.match(await settings.innerText(), /Artboard W \(px\)/);
+  assert.match(await settings.innerText(), /Artboard H \(px\)/);
+  assert.equal(await settings.locator('[data-artboard-unit]').count(), 1);
+  assert.equal(await settings.locator('[data-dimension="width"]').count(), 1);
+  assert.equal(await settings.locator('[data-dimension="height"]').count(), 1);
+  const oldWidth = await page.evaluate(() => window.nect.document.width);
+  await settings.locator('[data-dimension="width"]').fill(String(oldWidth + 7));
+  await settings.locator('[data-dimension="width"]').press('Tab');
+  await page.waitForFunction((value) => window.nect.document.width === value, oldWidth + 7);
   await page.locator('[data-action="undo"]').click();
   assert.deepEqual(await snapshot(), before);
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), pointerSize);
-  assert.equal(await page.locator('[data-action="redo"]').isEnabled(), true);
-  const pendingRedoState = await command();
-  await separator.focus();
-  await page.keyboard.press('ArrowUp');
-  pointerSize = Number(await separator.getAttribute('aria-valuenow'));
-  assert.deepEqual(await command(), pendingRedoState);
-  assert.deepEqual(await snapshot(), before);
-  assert.equal(await page.locator('[data-action="redo"]').isEnabled(), true);
-  await alignRail.click();
-  assert.equal(await page.locator('.alignment-panel').isVisible(), true);
-  assert.equal(await layers.isVisible(), false);
-  assert.equal(await inspector.isVisible(), false);
+  assert.equal(await settings.isVisible(), true);
+  const handles = await page.evaluate(() => {
+    window.stackLayers = document.querySelector('.layers');
+    window.stackInspector = document.querySelector('.inspector');
+    window.stackAlign = document.querySelector('.alignment-panel');
+    return true;
+  });
+  assert.equal(handles, true);
+  // Pressing the active rail closes; pressing it again reopens only that panel.
+  await layersRail.click();
+  const closed = await panelState();
+  assert.deepEqual(closed.drawer, { hidden: true, inert: true });
+  assert.deepEqual(
+    closed.buttons.map((button) => button.expanded),
+    ['false', 'false', 'false'],
+  );
+  assert.equal(await layersRail.evaluate((button) => button === document.activeElement), true);
+  await layersRail.click();
+  assert.equal((await panelState()).layers.visible, true);
+  await assertBoundaryClearance('.layers', 'layers open');
+  // Switching among the three right rail buttons always shows exactly one panel.
   await inspectorRail.click();
-  await visibleStack();
-
+  let state = await panelState();
+  assert.equal(state.layers.visible, false);
+  assert.equal(state.inspector.visible, true);
+  assert.equal(state.align.visible, false);
+  assert.deepEqual(
+    state.buttons.map((button) => button.pressed),
+    ['false', 'false', 'true'],
+  );
+  assert.equal(await inspector.evaluate((element) => element === document.activeElement), true);
+  await assertBoundaryClearance('.inspector', 'inspector open');
+  await alignRail.click();
+  state = await panelState();
+  assert.equal(state.layers.visible, false);
+  assert.equal(state.inspector.visible, false);
+  assert.equal(state.align.visible, true);
+  assert.deepEqual(
+    state.buttons.map((button) => button.pressed),
+    ['false', 'true', 'false'],
+  );
+  assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'true');
+  await assertBoundaryClearance('.alignment-panel', 'alignment open');
+  await alignRail.click();
+  assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
+  assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'false');
+  await inspectorRail.click();
+  assert.equal((await panelState()).inspector.visible, true);
+  await inspectorRail.click();
+  assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
+  await layersRail.click();
+  // The canvas toolbar Align control still opens and closes the Alignment panel.
+  await revealBoundary(page, 'canvas');
+  await toolbarAlign.click();
+  state = await panelState();
+  assert.equal(state.align.visible, true);
+  assert.equal(state.layers.visible, false);
+  assert.equal(state.inspector.visible, false);
+  assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'true');
+  assert.equal(await alignRail.getAttribute('aria-pressed'), 'true');
+  await toolbarAlign.click();
+  assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
+  assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'false');
+  await toolbarAlign.click();
+  assert.equal((await panelState()).align.visible, true);
+  await align.locator('[data-action="align-panel"]').click();
+  assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
+  assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'false');
+  // The same live panel elements are retained across switches and renders.
+  assert.deepEqual(
+    await page.evaluate(() => [
+      window.stackLayers === document.querySelector('.layers'),
+      window.stackInspector === document.querySelector('.inspector'),
+      window.stackAlign === document.querySelector('.alignment-panel'),
+    ]),
+    [true, true, true],
+  );
+  await layersRail.click();
+  await layers.evaluate((element) => {
+    element.scrollTop = 60;
+  });
+  const layersScroll = await layers.evaluate((element) => element.scrollTop);
+  assert.ok(layersScroll > 0, 'the single Layers panel scrolls independently');
+  await inspectorRail.click();
+  await inspector.evaluate((element) => {
+    element.scrollTop = 40;
+  });
+  const inspectorScroll = await inspector.evaluate((element) => element.scrollTop);
+  assert.ok(inspectorScroll > 0, 'the single Inspector panel scrolls independently');
+  await assertBoundaryClearance('.inspector', 'inspector scrolled');
+  await layersRail.click();
+  assert.equal(await layers.evaluate((element) => element.scrollTop), layersScroll);
+  await inspectorRail.click();
+  assert.equal(await inspector.evaluate((element) => element.scrollTop), inspectorScroll);
+  // Escape closes the active right panel and returns focus to its rail.
+  await inspector.focus();
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
+  assert.equal(await inspectorRail.getAttribute('aria-expanded'), 'false');
+  assert.equal(await inspectorRail.evaluate((button) => button === document.activeElement), true);
+  assert.deepEqual(await snapshot(), before);
+  assert.equal((await command()).expectedRevision, beforeCommand.expectedRevision);
+  // Selection remains in one panel; composition in Inspector guards rail switching.
+  await page
+    .locator(`.graph .node[data-id="${text.id}"] .node-head strong`)
+    .evaluate((element) => element.click());
+  await inspectorRail.click();
   const textInput = page.locator(`.inspector textarea[data-text="${text.id}"]`);
+  await textInput.waitFor({ state: 'visible' });
   await textInput.focus();
   await textInput.evaluate((element) => {
     element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
@@ -293,146 +277,81 @@ try {
   await textInput.press('ControlOrMeta+A');
   await page.keyboard.insertText('編集中');
   const beforeIme = await command();
-  const addLayer = page.locator('.layers [data-action="add-blank-layer"]');
-  await layers.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  const viewers = page.locator('.viewer-tabs [data-viewer-mode="viewers"]');
-  for (const key of ['Tab', 'Shift+Tab']) {
-    await page.keyboard.press(key);
-    assert.equal(await textInput.evaluate((element) => element === document.activeElement), true);
-    assert.equal(await textInput.inputValue(), '編集中');
-    assert.deepEqual(await command(), beforeIme);
-    assert.deepEqual(await snapshot(), before);
-  }
-  for (const target of [layersRail, addLayer, separator, alignRail, viewers]) {
-    await target.click();
-    await target.evaluate((element) => element.click());
-    assert.equal(await textInput.evaluate((element) => element === document.activeElement), true);
-    assert.equal(await textInput.inputValue(), '編集中');
-    assert.deepEqual(await command(), beforeIme);
-    assert.deepEqual(await snapshot(), before);
-  }
+  await layersRail.evaluate((element) => element.click());
+  await alignRail.evaluate((element) => element.click());
+  assert.equal(await textInput.evaluate((element) => element === document.activeElement), true);
+  assert.equal(await textInput.inputValue(), '編集中');
+  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await command(), beforeIme);
+  assert.deepEqual(await snapshot(), before);
   await textInput.evaluate((element) =>
     element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中' })),
   );
   await layersRail.click();
+  state = await panelState();
+  assert.equal(state.layers.visible, true);
+  assert.equal(state.inspector.visible, false);
+  await inspectorRail.click();
+  assert.equal(await textInput.inputValue(), '編集中');
   await page.waitForFunction(
     (id) => window.nect.document.layers[0].nodes.find((entry) => entry.id === id).text === '編集中',
     text.id,
   );
-  assert.equal((await command()).expectedRevision, beforeIme.expectedRevision + 1);
-  assert.equal(await layersRail.getAttribute('aria-pressed'), 'true');
-  await visibleStack();
-  const afterIme = await snapshot();
-  await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'undo' }));
-  assert.deepEqual(await snapshot(), before);
-  await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'redo' }));
-  assert.deepEqual(await snapshot(), afterIme);
-  await viewers.click();
-  assert.equal(await page.locator('.canvas-wrap').getAttribute('data-viewer-mode'), 'viewers');
-  await visibleStack();
-  await page.locator('.viewer-tabs [data-viewer-mode="artwork"]').click();
-  assert.equal(await page.locator('.canvas-wrap').getAttribute('data-viewer-mode'), 'artwork');
-  await visibleStack();
-  await inspectorRail.click();
-  const numeric = page.locator('.inspector input[type="number"]:enabled').first();
-  const numericBefore = await snapshot();
-  const numericRevision = (await command()).expectedRevision;
-  const number = Number(await numeric.inputValue());
-  await numeric.fill(String(number + 1));
-  assert.equal((await command()).expectedRevision, numericRevision);
-  await layersRail.click();
-  await page.waitForFunction(
-    (revision) => window.nect.commandState.expectedRevision === revision + 1,
-    numericRevision,
-  );
-  assert.equal(await layersRail.getAttribute('aria-pressed'), 'true');
-  const numericAfter = await snapshot();
-  assert.notDeepEqual(numericAfter, numericBefore);
-  await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'undo' }));
-  assert.deepEqual(await snapshot(), numericBefore);
-  await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'redo' }));
-  assert.deepEqual(await snapshot(), numericAfter);
-  const beforeReattachPreference = await page.evaluate(() =>
-    localStorage.getItem('nect.workspace-drawers.v1'),
-  );
-  splitBox = await separator.boundingBox();
-  await separator.evaluate((element) => {
-    window.oldWorkspaceSeparator = element;
+  // Active preference is saved without split ratios and restored alone on reload.
+  assert.deepEqual(await preference(), {
+    left: null,
+    right: 'inspector',
+    lastSide: 'right',
   });
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 30);
-  await page.evaluate(() =>
-    window.nect.dispatch({
-      ...window.nect.commandState,
-      type: 'set-document-settings',
-      payload: { key: 'width', value: window.nect.document.width + 1 },
-    }),
-  );
-  assert.equal(await page.evaluate(() => window.oldWorkspaceSeparator.isConnected), false);
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), pointerSize);
-  await page.mouse.move(splitBox.x + splitBox.width / 2, splitBox.y + splitBox.height / 2 + 60);
-  await page.mouse.up();
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('nect.workspace-drawers.v1')),
-    beforeReattachPreference,
-  );
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), pointerSize);
-  await page.evaluate(() => window.nect.dispatch({ ...window.nect.commandState, type: 'undo' }));
-  assert.deepEqual(await snapshot(), numericAfter);
-  await inspectorRail.click();
-  await inspector.focus();
-  await page.keyboard.press('ControlOrMeta+z');
-  assert.deepEqual(await snapshot(), numericBefore);
-  assert.equal(await inspector.evaluate((element) => element === document.activeElement), true);
-  await page.keyboard.press('Escape');
-  assert.equal(await inspectorRail.getAttribute('aria-expanded'), 'false');
-  assert.equal(await layersRail.getAttribute('aria-expanded'), 'false');
-  assert.equal(await inspectorRail.evaluate((element) => element === document.activeElement), true);
-  await inspectorRail.click();
-  await visibleStack();
   await page.reload();
   await page.waitForFunction(() => window.nect);
-  await visibleStack();
-  assert.equal(await inspectorRail.getAttribute('aria-pressed'), 'true');
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), pointerSize);
-  await separator.focus();
-  await page.keyboard.press('End');
-  const preferredWide = Number(await separator.getAttribute('aria-valuenow'));
-  await page.setViewportSize({ width: 1200, height: 620 });
-  await page.waitForFunction((expected) => {
-    const split = document.querySelector('[data-workspace-split="editing"]');
-    return (
-      innerWidth === 1200 &&
-      innerHeight === 620 &&
-      Number(split.getAttribute('aria-valuemax')) < expected &&
-      Number(split.getAttribute('aria-valuenow')) === Number(split.getAttribute('aria-valuemax'))
-    );
-  }, preferredWide);
-  const constrained = Number(await separator.getAttribute('aria-valuenow'));
-  assert.ok(constrained < preferredWide);
-  await separator.click();
-  await separator.press('End');
-  assert.equal(
-    await page.evaluate(
-      () => JSON.parse(localStorage.getItem('nect.workspace-drawers.v1')).splits.editing,
+  state = await panelState();
+  assert.equal(state.inspector.visible, true);
+  assert.equal(state.layers.visible, false);
+  assert.equal(state.align.visible, false);
+  assert.equal(state.split, false);
+  assert.deepEqual(
+    state.buttons.map((button) => button.pressed),
+    ['false', 'false', 'true'],
+  );
+  await layersRail.click();
+  assert.deepEqual(await preference(), {
+    left: null,
+    right: 'layers',
+    lastSide: 'right',
+  });
+  // Corrupt or obsolete preferences never block editing or restore a split.
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'nect.workspace-drawers.v1',
+      JSON.stringify({
+        left: null,
+        right: 'align',
+        lastSide: 'right',
+        splits: { editing: 73 },
+        splitMode: 'stack',
+      }),
     ),
-    preferredWide,
   );
-  await page.setViewportSize({ width: 1440, height: 960 });
-  await page.waitForFunction(
-    (expected) =>
-      Number(
-        document.querySelector('[data-workspace-split="editing"]').getAttribute('aria-valuenow'),
-      ) === expected,
-    preferredWide,
-  );
-  assert.equal(Number(await separator.getAttribute('aria-valuenow')), preferredWide);
+  await page.reload();
+  await page.waitForFunction(() => window.nect);
+  state = await panelState();
+  assert.equal(state.align.visible, true);
+  assert.equal(state.layers.visible, false);
+  assert.equal(state.inspector.visible, false);
+  assert.equal(state.split, false);
+  assert.equal(state.splitSize, '');
+  await page.evaluate(() => localStorage.setItem('nect.workspace-drawers.v1', '{broken'));
+  await page.reload();
+  await page.waitForFunction(() => window.nect);
+  state = await panelState();
+  assert.deepEqual(state.drawer, { hidden: true, inert: true });
+  assert.equal(state.split, false);
+  await layersRail.click();
+  assert.equal((await panelState()).layers.visible, true);
   assert.deepEqual(errors, []);
   console.log(
-    'Workspace stack: focus, scrolling, preferences, synthetic IME and one Undo/Redo passed',
+    'Workspace single panels: 3-button toggles, no split, Align/Artboard, legacy storage and IME passed',
   );
 } finally {
   await browser.close();

@@ -52,6 +52,7 @@ export function ensureBoundaryControls(app, document) {
   scope.observer?.disconnect();
   const add = graph.querySelector('#add-node');
   const graphName = graph.querySelector('.graph-layer-name');
+  const graphZoom = graph.querySelector('[data-zoom="graph"]');
   if (graphName) {
     graphName.setAttribute('aria-label', `Node graph for ${graphName.textContent}`);
     graphName.textContent = `Graph · ${graphName.textContent}`;
@@ -60,14 +61,15 @@ export function ensureBoundaryControls(app, document) {
   const graphExtras = document.createElement('div');
   graphExtras.className = 'boundary-graph-extras';
   for (const node of [...graph.children]) {
-    if (node === add || node === graphName) continue;
+    if (node === add || node === graphName || node === graphZoom) continue;
     if (node.matches('strong, .graph-layer-name, .spacer')) node.remove();
     else graphExtras.append(node);
   }
   const graphToggle = document.createElement('button');
   graphToggle.type = 'button';
   graphToggle.className = 'boundary-toggle';
-  graphToggle.setAttribute('aria-label', 'Toggle node graph controls');
+  graphToggle.textContent = 'Graph ▾';
+  graphToggle.setAttribute('aria-label', 'Toggle node graph display controls');
   graphToggle.setAttribute('aria-controls', 'boundary-graph-extras');
   graphExtras.id = 'boundary-graph-extras';
   const preset = document.createElement('details');
@@ -114,7 +116,11 @@ export function ensureBoundaryControls(app, document) {
   graphExtras.append(preset);
   if (groups) graphExtras.append(groups);
   if (graphName) graph.append(graphName);
-  graph.append(add, graphToggle, graphExtras);
+  graph.append(add);
+  // The zoom readout stays outside the disclosure so it remains visible while
+  // the other graph view controls are collapsed.
+  if (graphZoom) graph.append(graphZoom);
+  graph.append(graphToggle, graphExtras);
   const output = canvas.querySelector('[data-zoom="canvas"]');
   const canvasExtras = document.createElement('div');
   canvasExtras.className = 'boundary-canvas-extras';
@@ -126,8 +132,8 @@ export function ensureBoundaryControls(app, document) {
   const viewToggle = document.createElement('button');
   viewToggle.type = 'button';
   viewToggle.className = 'boundary-toggle';
-  viewToggle.textContent = 'View';
-  viewToggle.setAttribute('aria-label', 'Toggle artboard view controls');
+  viewToggle.textContent = 'Artboard ▾';
+  viewToggle.setAttribute('aria-label', 'Toggle artboard display controls');
   viewToggle.setAttribute('aria-controls', 'boundary-canvas-extras');
   canvas.prepend(output, viewToggle, canvasExtras);
   // A fixed-width E-shoulder joins each control surface to the boundary.
@@ -161,8 +167,9 @@ export function ensureBoundaryControls(app, document) {
     canvasExtras.hidden = !scope.viewOpen;
     canvasExtras.inert = !scope.viewOpen;
     graphToggle.setAttribute('aria-expanded', String(scope.graphOpen));
-    graphToggle.textContent = scope.graphOpen ? '‹' : '›';
+    graphToggle.textContent = scope.graphOpen ? 'Graph ▴' : 'Graph ▾';
     viewToggle.setAttribute('aria-expanded', String(scope.viewOpen));
+    viewToggle.textContent = scope.viewOpen ? 'Artboard ▴' : 'Artboard ▾';
     scope.reposition?.();
   };
   graphToggle.addEventListener('click', (event) => {

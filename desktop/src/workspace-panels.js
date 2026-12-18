@@ -24,14 +24,12 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
   const ITEMS = resolveWorkspaceSurfaces(declarations, adapters);
   const toolsShelf = ITEMS.find((entry) => entry.toolsShelf);
   const composing = new WeakSet();
-  const splitPreferences = new Map();
   let root,
     view,
     observer,
     active = { left: null, right: null },
     lastSide = null,
     retreated = false,
-    splitDrag = null,
     toolsAbovePanel = false;
   let attachVersion = 0,
     restorePending = true,
@@ -56,11 +54,7 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       }
       lastSide = saved.lastSide === 'left' || saved.lastSide === 'right' ? saved.lastSide : null;
       toolsAbovePanel = saved.toolsAbovePanel === true;
-      for (const entry of ITEMS.filter((item) => item.split)) {
-        const value = saved.splits?.[entry.coVisible];
-        if (Number.isFinite(value) && value > 0 && value < 100)
-          splitPreferences.set(entry.coVisible, value);
-      }
+      // Older preferences may still carry split ratios; they are ignored.
       if (active.left && active.right) {
         const keep = lastSide || 'right';
         active[keep === 'left' ? 'right' : 'left'] = null;
@@ -78,7 +72,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
           ...active,
           lastSide,
           ...(toolsAbovePanel ? { toolsAbovePanel: true } : {}),
-          ...(splitPreferences.size ? { splits: Object.fromEntries(splitPreferences) } : {}),
         }),
       );
     } catch {
@@ -86,11 +79,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     }
   }
   const item = (id) => ITEMS.find((entry) => entry.id === id);
-  const shareVisibleGroup = (first, second) => {
-    const a = item(first),
-      b = item(second);
-    return !!a?.coVisible && a.coVisible === b?.coVisible && a.side === b.side;
-  };
   const trigger = (id) => root?.querySelector(`[data-workspace-panel="${id}"]`);
   const composingInRightDrawer = () => {
     const focused = root?.ownerDocument.activeElement;
@@ -107,88 +95,14 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
   }
   function blocksComposingTransition(event) {
     if (!composingInRightDrawer()) return false;
-    if (
-      event.target.closest?.(
-        '[data-workspace-panel], [data-workspace-split], [data-workspace-tools-placement], [data-action="align-panel"], [data-viewer-mode]',
-      )
-    )
-      return true;
-    const focused = root.ownerDocument.activeElement;
-    const focusedEntry = ITEMS.find(
-      (entry) => entry.selector && root.querySelector(entry.selector)?.contains(focused),
-    );
-    const targetEntry = ITEMS.find(
-      (entry) => entry.selector && root.querySelector(entry.selector)?.contains(event.target),
-    );
-    return (
-      !!focusedEntry &&
-      !!targetEntry &&
-      focusedEntry !== targetEntry &&
-      shareVisibleGroup(focusedEntry.id, targetEntry.id)
+    return !!event.target.closest?.(
+      '[data-workspace-panel], [data-workspace-tools-placement], [data-action="align-panel"], [data-viewer-mode]',
     );
   }
   function onGuardedClick(event) {
     if (!blocksComposingTransition(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-  }
-  function onFocusIn(event) {
-    if (splitDrag && event.target !== splitDrag.separator) finishSplit(false);
-    const entry = ITEMS.find(
-      (candidate) =>
-        candidate.selector &&
-        shareVisibleGroup(active[candidate.side], candidate.id) &&
-        root.querySelector(candidate.selector)?.contains(event.target),
-    );
-    if (!entry || entry.id === active[entry.side]) return;
-    active[entry.side] = entry.id;
-    lastSide = entry.side;
-    save();
-    refresh();
-  }
-  const rounded = (number) => Math.round(number * 10) / 10;
-  function splitBounds(entry, host) {
-    const height = host.clientHeight || host.getBoundingClientRect().height;
-    if (!(height > 0)) return { min: 0, max: 100, height: 0 };
-    const available = Math.max(0, height - 8);
-    const minimum = Math.min(entry.split.minPixels, available / 2);
-    return {
-      min: rounded((minimum / height) * 100),
-      max: rounded(((available - minimum) / height) * 100),
-      height,
-    };
-  }
-  function updateSplit(entry, host) {
-    const separator = host.querySelector(`[data-workspace-split="${entry.coVisible}"]`);
-    if (!separator) return;
-    separator.hidden = !shareVisibleGroup(entry.id, active[entry.side]);
-    const bounds = splitBounds(entry, host);
-    const wanted =
-      splitDrag?.entry === entry
-        ? splitDrag.preview
-        : (splitPreferences.get(entry.coVisible) ?? entry.split.defaultPercent);
-    const value = rounded(Math.max(bounds.min, Math.min(bounds.max, wanted)));
-    host.style.setProperty('--workspace-split-size', `${value}%`);
-    separator.setAttribute('aria-valuemin', String(bounds.min));
-    separator.setAttribute('aria-valuemax', String(bounds.max));
-    separator.setAttribute('aria-valuenow', String(value));
-  }
-  function finishSplit(commit, shouldRefresh = true) {
-    if (!splitDrag) return false;
-    const previous = splitDrag;
-    splitDrag = null;
-    try {
-      if (previous.separator.hasPointerCapture?.(previous.pointerId))
-        previous.separator.releasePointerCapture(previous.pointerId);
-    } catch {
-      /* Capture may already have been released by the browser. */
-    }
-    if (commit && previous.preview !== previous.startValue) {
-      splitPreferences.set(previous.entry.coVisible, previous.preview);
-      save();
-    }
-    if (shouldRefresh) refresh();
-    return true;
   }
   function setMotion(side, enabled) {
     const host = root?.querySelector(`[data-drawer-side="${side}"]`);
@@ -221,17 +135,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     });
   }
   function onPointerMove(event) {
-    if (splitDrag && event.pointerId === splitDrag.pointerId) {
-      const bounds = splitBounds(splitDrag.entry, splitDrag.host);
-      if (bounds.height > 0) {
-        const wanted =
-          splitDrag.startValue + ((event.clientY - splitDrag.startY) / bounds.height) * 100;
-        splitDrag.preview = rounded(Math.max(bounds.min, Math.min(bounds.max, wanted)));
-        updateSplit(splitDrag.entry, splitDrag.host);
-      }
-      event.preventDefault();
-      return;
-    }
     if (event.buttons && pointerDown) {
       if (
         !pointerDragging &&
@@ -272,8 +175,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     setRailFlag('dragging', retreated);
   }
   function onPointerEnd(event) {
-    if (splitDrag && (!event || event.pointerId === splitDrag.pointerId))
-      finishSplit(event?.type === 'pointerup');
     pointerDown = false;
     pointerDragging = false;
     pointerStart = null;
@@ -304,7 +205,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     clearPeek();
   }
   function onWindowBlur() {
-    finishSplit(false);
     clearPeek();
   }
   function bindPointerEvents(doc, bind) {
@@ -327,10 +227,7 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     const heading = panel?.querySelector(':scope > .panel-head');
     const placement = heading?.querySelector('[data-workspace-tools-placement]');
     if (!tools || !panel || !heading || !placement) return;
-    const shelfVisible =
-      toolsAbovePanel &&
-      (active[toolsShelf.side] === toolsShelf.id ||
-        shareVisibleGroup(active[toolsShelf.side], toolsShelf.id));
+    const shelfVisible = toolsAbovePanel && active[toolsShelf.side] === toolsShelf.id;
     const destination = shelfVisible ? panel : wrap;
     if (tools.parentElement !== destination) {
       const focused = tools.contains(root.ownerDocument.activeElement)
@@ -418,27 +315,19 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       }
       if (selected) displayed[side] = selected.id;
       host.dataset.activePanel = selected?.id || displayed[side] || '';
-      host.dataset.visibleGroup = item(displayed[side])?.coVisible || '';
       host.dataset.motionSuppressed = String(side === 'left' && (retreated || viewerMode));
       host.hidden = !shown;
       host.inert = !shown;
-      for (const entry of ITEMS.filter((candidate) => candidate.side === side && candidate.split))
-        updateSplit(entry, host);
     }
     for (const entry of ITEMS) {
       const button = trigger(entry.id);
       const selected = active[entry.side] === entry.id;
-      const shown =
-        (selected || shareVisibleGroup(entry.id, active[entry.side])) &&
-        !(viewerMode && entry.side === 'left');
+      const shown = selected && !(viewerMode && entry.side === 'left');
       button?.setAttribute('aria-expanded', String(shown));
-      button?.setAttribute('aria-pressed', String(selected && shown));
+      button?.setAttribute('aria-pressed', String(shown));
       if (entry.selector) {
         const panel = wrap.querySelector(entry.selector);
-        if (panel)
-          panel.hidden =
-            displayed[entry.side] !== entry.id &&
-            !shareVisibleGroup(entry.id, displayed[entry.side]);
+        if (panel) panel.hidden = displayed[entry.side] !== entry.id;
       }
     }
     // Synchronize panel visibility before the fixed portal measures its slot.
@@ -463,15 +352,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       [active[entry.side], active[other]].some((activeId) => activeId && !canDeactivate(activeId))
     )
       return;
-    finishSplit(false);
-    if (shareVisibleGroup(active[entry.side], id)) {
-      active[entry.side] = id;
-      lastSide = entry.side;
-      save();
-      refresh();
-      if (focus) entry.adapter.focus({ root })?.focus({ preventScroll: true });
-      return;
-    }
     if (active[other]) {
       const oldHost = root?.querySelector(`[data-drawer-side="${other}"]`);
       const focused = root?.ownerDocument.activeElement;
@@ -504,7 +384,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
   function close(id, focus = true, { animate = true } = {}) {
     const entry = item(id);
     if (!entry || active[entry.side] !== id || !canDeactivate(id)) return;
-    finishSplit(false);
     active[entry.side] = null;
     save();
     if (entry.side === 'left') retreated = false;
@@ -524,17 +403,14 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     const right = nextRoot.querySelector('.right');
     const tools = nextRoot.querySelector('.tools');
     if (!wrap || !right || !tools) return;
-    finishSplit(false, false);
     observer?.disconnect();
     view?.removeEventListener('resize', refresh);
     if (peekFrame) view?.cancelAnimationFrame(peekFrame);
     peekFrame = 0;
     bindPointerEvents(root?.ownerDocument, false);
     root?.ownerDocument.removeEventListener('keydown', onKeydown);
-    root?.removeEventListener('focusin', onFocusIn);
     root = nextRoot;
     view = root.ownerDocument.defaultView;
-    root.addEventListener('focusin', onFocusIn);
     if (wrap.querySelector('.workspace-panel-bar')) {
       view?.addEventListener('resize', refresh);
       root.ownerDocument.addEventListener('keydown', onKeydown);
@@ -568,7 +444,7 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       placement.title = `Place tools above ${toolsShelf.toolsShelf} when editing panels are open`;
       placement.addEventListener('click', (event) => {
         event.stopPropagation();
-        if (pointerDown || splitDrag || composingInRightDrawer()) return;
+        if (pointerDown || composingInRightDrawer()) return;
         toolsAbovePanel = !toolsAbovePanel;
         save();
         refresh();
@@ -583,72 +459,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     for (const entry of ITEMS.filter((entry) => entry.side === 'left'))
       entry.adapter.attach?.(left, { right });
     wrap.append(left);
-    for (const entry of ITEMS.filter((candidate) => candidate.split)) {
-      const host = entry.side === 'right' ? right : left;
-      const panel = host.querySelector(entry.selector);
-      if (!panel) continue;
-      if (!panel.id) panel.id = `workspace-panel-${entry.id}`;
-      const separator = root.ownerDocument.createElement('div');
-      separator.className = 'workspace-split-handle';
-      separator.dataset.workspaceSplit = entry.coVisible;
-      separator.tabIndex = 0;
-      separator.setAttribute('role', 'separator');
-      separator.setAttribute('aria-label', entry.split.label);
-      separator.setAttribute('aria-orientation', 'horizontal');
-      separator.setAttribute('aria-controls', panel.id);
-      separator.title = `Resize ${entry.split.label} with drag or Up/Down`;
-      separator.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0 || event.isPrimary === false || separator.hidden || splitDrag)
-          return;
-        const bounds = splitBounds(entry, host);
-        if (!bounds.height) return;
-        event.preventDefault();
-        separator.focus({ preventScroll: true });
-        if (!separator.isConnected) return;
-        const startValue = Number(separator.getAttribute('aria-valuenow'));
-        splitDrag = {
-          entry,
-          host,
-          separator,
-          pointerId: event.pointerId,
-          startY: event.clientY,
-          startValue,
-          preview: startValue,
-        };
-        try {
-          separator.setPointerCapture(event.pointerId);
-        } catch {
-          /* Document pointer listeners still finish the gesture. */
-        }
-      });
-      separator.addEventListener('keydown', (event) => {
-        if (
-          !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) ||
-          splitDrag ||
-          separator.hidden ||
-          !separator.isConnected ||
-          composingInRightDrawer()
-        )
-          return;
-        const bounds = splitBounds(entry, host);
-        const current = Number(separator.getAttribute('aria-valuenow'));
-        const wanted =
-          event.key === 'Home'
-            ? bounds.min
-            : event.key === 'End'
-              ? bounds.max
-              : current + (event.key === 'ArrowUp' ? -2 : 2);
-        const next = rounded(Math.max(bounds.min, Math.min(bounds.max, wanted)));
-        if (next !== current) {
-          splitPreferences.set(entry.coVisible, next);
-          save();
-          updateSplit(entry, host);
-        }
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      panel.after(separator);
-    }
     for (const side of ['left', 'right']) {
       const bar = root.ownerDocument.createElement('nav');
       bar.className = `workspace-panel-bar workspace-panel-bar-${side}`;
@@ -671,7 +481,7 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
           .replace(/^(Toggle |Focus )/, '')
           .replace(/ panel$/, '');
         button.setAttribute('aria-label', entry.label);
-        const panel = entry.coVisible && root.querySelector(entry.selector);
+        const panel = entry.selector && root.querySelector(entry.selector);
         if (panel) {
           if (!panel.id) panel.id = `workspace-panel-${entry.id}`;
           panel.dataset.workspaceFocusTarget = entry.id;
@@ -710,11 +520,6 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       });
   }
   function onKeydown(event) {
-    if (event.key === 'Escape' && splitDrag) {
-      event.preventDefault();
-      finishSplit(false);
-      return;
-    }
     // Let the focused editor/IME consume the key first. If Tab is still
     // unhandled, do not move DOM focus away during an active composition.
     if (event.key === 'Tab' && !event.defaultPrevented && composingInRightDrawer()) {

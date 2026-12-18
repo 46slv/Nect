@@ -81,7 +81,7 @@ try {
   // Exercise the new typed Color path in the actual production bundle too.
   await page.locator('#add-node').selectOption('Color');
   const colorId = await page.evaluate(() => window.nect.document.layers[0].nodes.at(-1).id);
-  await page.getByRole('button', { name: 'Focus Inspector', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Inspector panel', exact: true }).click();
   await page.locator('.inspector-body [data-hsl-picker-open]').click();
   assert.equal(await page.locator('.hsl-color-popover [data-hsl-number]').count(), 3);
   await page.locator('[data-hsl-hex]').fill('#ff8000');

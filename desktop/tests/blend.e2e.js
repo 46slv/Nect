@@ -98,7 +98,9 @@ try {
     .click({ modifiers: ['Shift'] });
   const beforeSelectedBlend = await page.evaluate(() => JSON.stringify(window.nect.document));
   if (!(await page.locator('[data-action="blend-selected"]').isVisible()))
-    await page.getByRole('button', { name: 'Toggle node graph controls', exact: true }).click();
+    await page
+      .getByRole('button', { name: 'Toggle node graph display controls', exact: true })
+      .click();
   await page.locator('[data-action="blend-selected"]').click();
   const withSelectedBlend = await page.evaluate(() => window.nect.document);
   assert.equal(withSelectedBlend.layers[0].nodes.filter((n) => n.type === 'Blend').length, 2);

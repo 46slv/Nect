@@ -16,23 +16,21 @@ viewport, and the lower graph occupies the workspace width.
 `workspace-panels.js` owns only drawer selection, focus, portal geometry and
 view preferences. Its small panel definition list binds existing owners: Assets
 and project Shared Colors on the left; Layers, Alignment and Inspector on the
-right. One side is active at a time. Layers and Inspector share a right-hand stack
-with independent scrollports; each rail focuses its section, and pressing the
-active rail again closes the stack. Alignment remains a separate right-hand
-selection. The separator adjusts Layers height by pointer or Up/Down, Home and
-End; both sections retain a minimum visible area. Pointer cancellation, Escape
-or window blur restores the previous split. The optional split preference is
-view-only and older drawer preferences use the 38% default. Window resizing
-temporarily clamps the layout without overwriting the saved proportion. The
-[WAI window splitter guidance](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)
-informs its separator semantics. This routing is a reversible trial.
+right. One side is active at a time, and the three right rail buttons are
+independent single-panel toggles: pressing a button opens only its own panel,
+pressing it again closes it, and pressing another button switches to that panel.
+Layers and Inspector are not co-visible and have no vertical split, splitter
+handle or split-ratio preference. Layers retains the Artboard settings. The
+Alignment panel and the canvas toolbar Align control remain available and use
+the same right-side selection. This routing is a reversible trial.
 
 The optional Tools above Inspector control moves the existing creation controls
-into the editing stack while it is open. Closing that stack or selecting Alignment
-returns them to the left rail; reopening restores the chosen view preference.
-The same commands and DOM are used, no document or History entry is created, and
-keyboard focus and horizontal scrolling remain available at constrained widths.
-This is an arrangement trial, not a general docking or pinning system.
+into Inspector while that single panel is open. Closing Inspector, selecting
+Alignment or selecting Layers returns them to the left rail; reopening Inspector
+restores the chosen view preference. The same commands and DOM are used, no
+document or History entry is created, and keyboard focus and horizontal scrolling
+remain available at constrained widths. This is an arrangement trial, not a
+general docking or pinning system.
 
 The document and Session own artwork, selection targets, commands, validation,
 preview and history. Moving, showing, hiding or restoring a panel is not an edit.
@@ -43,16 +41,21 @@ stale result does not commit. Color controls keep their existing live gesture
 and one-Undo behavior; there is no new color-to-canvas drag capability here.
 
 Drawer preferences use a separate view-only key. They do not serialize input
-focus, transient drag or authored document state. Invalid or older preferences
-must not block editing. Native modal dialogs and focused editors own Escape:
+focus, transient drag or authored document state. The saved `active` value
+restores the previously open panel; invalid, obsolete or older preferences,
+including retired split ratios, are ignored without blocking editing. Native
+modal dialogs and focused editors own Escape:
 an editor can cancel its active interaction without a global drawer or popover
 close, and IME composition is protected. From a non-editing surface Escape
 dismisses the appropriate transient panel or drawer. A closed panel must not
 expose interactive hit surfaces.
 In Viewers mode the left Assets/Color overlay is temporarily hidden and inert,
-while the right editing stack remains available for viewer assignment; returning
-to Artwork restores the retained left panel if no other drawer replaced it. A minimum upper-pane height keeps
-the edge controls usable at a short split while preserving the graph below.
+while the right editing panel remains available for viewer assignment; returning
+to Artwork restores the retained left panel if no other drawer replaced it. The
+open right drawer reserves the lower Artboard boundary bar's height inside its
+own box, so its scrollport ends above that bar and the bar never intercepts the
+panel's bottom-right controls. A minimum upper-pane height keeps the edge
+controls usable at a short split while preserving the graph below.
 
 ## Design and evidence
 
@@ -65,7 +68,8 @@ motion. Narrow windows constrain secondary overlays rather than changing the
 Artboard/graph layout; reduced motion does not remove state feedback.
 
 Verify both fit and manual canvas transforms, unchanged graph geometry,
-exclusive side switching, stacked editing-panel focus and dismissal, native asset drag/cancel and stale
+exclusive side switching, single right-panel toggles and dismissal, boundary-bar
+clearance for each open right panel, native asset drag/cancel and stale
 requests, focus/IME and modal Escape, and same-condition rendered states. A
 passing browser test is not Windows native GUI or commercial-font acceptance.
 

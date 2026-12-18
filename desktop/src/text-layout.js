@@ -65,8 +65,9 @@ function verticalMetrics(style, char) {
   const font = style.font,
     scale = style.size / font.unitsPerEm,
     original = font.charToGlyph(char),
-    glyph = verticalGlyph(font, original),
-    substituted = original.index !== glyph.index,
+    // .notdef (index 0) has no vertical alternate; keep its fallback outline.
+    glyph = original.index ? verticalGlyph(font, original) : original,
+    substituted = original.index !== 0 && original.index !== glyph.index,
     sideways = !substituted && (rotatePunctuation.has(char) || !upright(char)),
     metric = font.nectVertical?.metrics[glyph.index];
   return {
@@ -110,6 +111,39 @@ function transformed(path, transform) {
     return next;
   });
   return result;
+}
+/** Some fonts declare .notdef with an empty outline. Missing characters still
+ * need visible hollow placeholders, built from the font's own metrics so they
+ * keep the line's scale and advance without inventing replacement glyphs. */
+function missingGlyphOutline(font, glyph, size) {
+  const scale = size / font.unitsPerEm,
+    advance = (glyph.advanceWidth || font.unitsPerEm) * scale,
+    inset = size * 0.05,
+    width = Math.max(advance - inset * 2, size * 0.4),
+    left = (advance - width) / 2,
+    right = left + width,
+    top = -Math.max(font.ascender || 0, font.unitsPerEm * 0.4) * scale * 0.75,
+    bottom = Math.max(-(font.descender || 0), font.unitsPerEm * 0.1) * scale * 0.75,
+    stroke = Math.min(width, bottom - top) * 0.1,
+    box = new opentype.Path();
+  // Outer contour and an opposite-winding inner contour keep the box hollow.
+  box.moveTo(left, top);
+  box.lineTo(right, top);
+  box.lineTo(right, bottom);
+  box.lineTo(left, bottom);
+  box.close();
+  box.moveTo(left + stroke, top + stroke);
+  box.lineTo(left + stroke, bottom - stroke);
+  box.lineTo(right - stroke, bottom - stroke);
+  box.lineTo(right - stroke, top + stroke);
+  box.close();
+  return box;
+}
+function glyphOutline(glyph, font, x, y, size) {
+  const path = glyph.getPath(x, y, size);
+  return glyph.index === 0 && !path.commands.length
+    ? transformed(missingGlyphOutline(font, glyph, size), (gx, gy) => [gx + x, gy + y])
+    : path;
 }
 /** Shape once per hard-line/font/size run. Fitting and rendering reuse these exact records.
  * Positions include pair kerning/tracking; an endpoint uses its own advance, never the
@@ -211,8 +245,10 @@ export function layoutText(
     fontId = 'default',
     variation,
     fontFeatures,
+    allowMissingGlyphs = false,
   },
 ) {
+  if (typeof allowMissingGlyphs !== 'boolean') throw Error('Invalid missing glyph policy');
   validateLeading(leading);
   validateTextWrap(textWrap, writingMode);
   if (!['start', 'center', 'end'].includes(alignment)) throw Error('Invalid text alignment');
@@ -279,15 +315,27 @@ export function layoutText(
     !status.suspended && characterPositions?.basis === normalized
       ? characterPositions.styles || {}
       : {};
+  // Each missing character is reported once per normalized code point. Strict
+  // callers still fail; the editor may render the font's .notdef fallback box
+  // while result.error keeps export and silent replacement refused.
+  const missingGlyphs = [];
+  const reportedMissing = new Set();
   const resolved = [...normalized].map((char, index) => {
     const unit = characterPositions?.basis === normalized ? characterPositions.units[index] : null;
     const style = styles[unit?.id] || {};
     const activeFont = style.font ? (style.font === fontId ? font : fonts[style.font]) : font;
     if (!activeFont) throw Error(`Character font ${style.font} is unavailable`);
-    if (char !== '\n' && !activeFont.charToGlyphIndex(char))
-      throw Error(
-        `Missing glyphs in selected font: ${char} (U+${char.codePointAt(0).toString(16).toUpperCase()}). Load a font containing this character.`,
-      );
+    if (char !== '\n' && !activeFont.charToGlyphIndex(char)) {
+      if (!allowMissingGlyphs)
+        throw Error(
+          `Missing glyphs in selected font: ${char} (U+${char.codePointAt(0).toString(16).toUpperCase()}). Load a font containing this character.`,
+        );
+      const codePoint = char.codePointAt(0);
+      if (!reportedMissing.has(codePoint)) {
+        reportedMissing.add(codePoint);
+        missingGlyphs.push({ char, codePoint, sourceIndex: index });
+      }
+    }
     return {
       font: activeFont,
       fontId: style.font || fontId,
@@ -434,7 +482,7 @@ export function layoutText(
         const cursor = position[0] + record.x - shapedWrap.records[span.sourceStart].x;
         const baseline = position[1] + lineOffsets[line] - style.baselineShift;
         const start = path.commands.length,
-          raw = glyph.getPath(cursor, baseline, style.size);
+          raw = glyphOutline(glyph, style.font, cursor, baseline, style.size);
         append(
           style.width === 1 && style.height === 1
             ? raw
@@ -513,7 +561,7 @@ export function layoutText(
               height = characterStyle.height,
               baseline = y - characterStyle.baselineShift,
               start = path.commands.length;
-            const raw = glyph.getPath(cursor, baseline, style.size);
+            const raw = glyphOutline(glyph, style.font, cursor, baseline, style.size);
             append(
               width === 1 && height === 1
                 ? raw
@@ -598,7 +646,7 @@ export function layoutText(
           style,
           char,
         ),
-        raw = glyph.getPath(0, 0, activeSize);
+        raw = glyphOutline(glyph, activeFont, 0, 0, activeSize);
       let outline;
       if (sideways) {
         const center = ((activeFont.ascender + activeFont.descender) * localScale) / 2;
@@ -690,9 +738,11 @@ export function layoutText(
       crossAlignment,
       fonts,
       fontId,
+      allowMissingGlyphs,
     });
     return {
       ...normal,
+      missingGlyphs: normal.missingGlyphs || missingGlyphs,
       characters: [],
       characterReason: mappingReason,
       characterSuspended: true,
@@ -854,5 +904,6 @@ export function layoutText(
     characters,
     characterReason: reason,
     characterSuspended: suspended,
+    missingGlyphs,
   };
 }

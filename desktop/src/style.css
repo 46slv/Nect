@@ -3037,17 +3037,12 @@ input[data-scrub-step].scrubbing {
   outline-offset: 1px;
 }
 
-/* Bounded workspace panels: Layers and Inspector stay visible together. */
+/* Bounded workspace panels: each rail control opens one single panel. */
 .workspace.has-workspace-panels {
   grid-template-columns: 48px minmax(0, 1fr) 274px 38px;
 }
 .workspace.has-workspace-assets {
   grid-template-columns: 48px minmax(0, 1fr) 360px 38px;
-}
-.has-workspace-panels .layers {
-  flex: 0 0 auto;
-  min-height: 96px;
-  max-height: none;
 }
 .workspace-panel-bar {
   display: flex;
@@ -3065,19 +3060,6 @@ input[data-scrub-step].scrubbing {
 .workspace-panel-bar button[aria-pressed='true'] {
   background: #dae3e9;
   border-color: var(--selection);
-}
-.layers-resize {
-  flex: 0 0 6px;
-  height: 6px;
-  cursor: row-resize;
-  background: #e6eaee;
-  touch-action: none;
-}
-.layers-resize:hover,
-.layers-resize:focus-visible {
-  background: #9baeba;
-  outline: 2px solid var(--selection);
-  outline-offset: -2px;
 }
 .workspace-asset-slot {
   flex: 0 0 auto;
@@ -3629,8 +3611,7 @@ input[data-color-scrub-step] {
   cursor: ew-resize;
   touch-action: none;
 }
-.layers[hidden],
-.layers-resize[hidden] {
+.layers[hidden] {
   display: none;
 }
 .workspace-panel-bar button[aria-current='true'] {
@@ -4707,39 +4688,11 @@ input[data-color-scrub-step] {
   padding: 0;
   right: var(--stage-right, 0px);
 }
-/* The approved right-drawer prototype keeps these independent scrollports co-visible. */
-.workspace-drawer[data-drawer-side='right'][data-visible-group='editing'] {
-  overflow: hidden;
-}
-.workspace-drawer[data-visible-group='editing'] > .layers {
-  flex: 0 0 var(--workspace-split-size, 38%);
-  height: auto;
-  border-bottom: 1px solid var(--line);
-}
-.workspace-drawer[data-visible-group='editing'] > .inspector {
-  flex: 1 1 0;
-  height: auto;
-}
-.workspace-split-handle {
-  flex: 0 0 8px;
-  cursor: row-resize;
-  touch-action: none;
-  background: #e6eaee;
-}
-.workspace-split-handle::after {
-  content: '';
-  display: block;
-  width: 32px;
-  height: 2px;
-  margin: 3px auto;
-  border-radius: 1px;
-  background: #8a9aa5;
-}
-.workspace-split-handle:hover,
-.workspace-split-handle:focus-visible {
-  background: #9baeba;
-  outline: 2px solid var(--selection);
-  outline-offset: -2px;
+/* The Artboard boundary bar floats above the bottom-right corner of the
+   editing drawer. Reserve its band inside the drawer's own box so no panel
+   control scrolls underneath the boundary chrome's hit target. */
+.workspace-drawer[data-drawer-side='right'] {
+  padding-bottom: var(--boundary-toolbar-height, 32px);
 }
 .workspace-drawer-left {
   left: var(--stage-left, 48px);
@@ -4944,6 +4897,7 @@ input[data-color-scrub-step] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   cursor: pointer;
 }
 .boundary-popover {
@@ -5326,20 +5280,20 @@ input[data-color-scrub-step] {
   box-shadow: none;
 }
 
-.workspace-drawer[data-visible-group='editing'] > .layers {
+.workspace-drawer > .layers {
   scroll-padding-top: 34px;
 }
-.workspace-drawer[data-visible-group='editing'] > .layers > .panel-head {
+.workspace-drawer > .layers > .panel-head {
   position: sticky;
   z-index: 1;
   top: 0;
   height: 34px;
   background: var(--surface-pane-solid);
 }
-.workspace-drawer[data-visible-group='editing'] .layer {
+.workspace-drawer > .layers .layer {
   padding-block: 4px;
 }
-.workspace-drawer[data-visible-group='editing'] .layer-solo-status {
+.workspace-drawer > .layers .layer-solo-status {
   height: auto;
 }
 
@@ -5376,7 +5330,7 @@ input[data-color-scrub-step] {
 }
 
 /* Compact layer list; management remains available from each row. */
-.workspace-drawer[data-visible-group='editing'] .layer {
+.workspace-drawer > .layers .layer {
   grid-template-columns: 28px minmax(0, 1fr) 30px;
   gap: 4px;
   padding: 2px 8px;

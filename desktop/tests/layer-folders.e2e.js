@@ -69,8 +69,7 @@ try {
   assert.equal(await page.locator('.layer.folder-member').count(), 2);
   assert.equal(await page.locator('.layer.folder-member.selected').count(), 2);
   await mkdir('test-results', { recursive: true });
-  await page.locator('[data-workspace-split="editing"]').focus();
-  await page.keyboard.press('End');
+  await page.locator('.layers').evaluate((element) => element.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: 'test-results/layer-folders-expanded.png' });
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.screenshot({ path: 'test-results/layer-folders-narrow.png' });

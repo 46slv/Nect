@@ -86,7 +86,7 @@ try {
   await page.mouse.move(...Object.values(center(a)));
   assert.equal((await counts()).starts, 2, 'dragging across controls is silent');
   await page.mouse.up();
-  await page.getByRole('button', { name: 'Focus Layers', exact: true }).click();
+  await page.getByRole('button', { name: 'Toggle Layers panel', exact: true }).click();
   const layerIcon = page.locator('.layers .layer-visibility').first();
   await page.locator('.canvas-stage').hover({ position: { x: 200, y: 200 } });
   const beforeLayer = (await counts()).starts;

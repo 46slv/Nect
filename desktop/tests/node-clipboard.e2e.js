@@ -185,6 +185,9 @@ try {
     })),
     before,
   );
+  // Layers and Inspector are single-panel toggles; the destination layer row
+  // lives in Layers, so bring that panel forward before selecting it.
+  await ensureWorkspacePanel(page, 'layers');
   await page.locator(`[data-select-layer="${dst.id}"]`).click();
   await page.locator('.graph-scroll').focus();
   await page.keyboard.press('Control+v');
@@ -248,6 +251,7 @@ try {
   const exported = await page.evaluate(() => window.nect.export());
   assert.match(exported, /<mask /);
   assert.match(exported, /<image /);
+  await ensureWorkspacePanel(page, 'inspector');
   const input = page.locator('.inspector-body input').first();
   assert.equal(
     await input.evaluate((el) => {
@@ -300,6 +304,7 @@ try {
     dst.id,
   );
   // A selected input's external Image dependency must not jump to another layer.
+  await ensureWorkspacePanel(page, 'layers');
   await page.locator(`[data-select-layer="${src.id}"]`).click();
   await page.locator(`[data-select-layer="${dst.id}"]`).click();
   await activateBoundaryCommand(page, 'graph-fit');

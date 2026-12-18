@@ -58,7 +58,19 @@ export function evaluateText(_operation, read, context) {
     textWrap: n.textWrap,
     letterSpacing: n.params.letterSpacing ? read('letterSpacing') : 0,
     lineSpacing: n.params.lineSpacing ? read('lineSpacing') : 1.2,
+    // Interactive evaluation keeps the font's .notdef boxes visible while the
+    // evaluation still reports the missing glyphs and refuses export.
+    allowMissingGlyphs: true,
   });
+  const missingGlyphs = layout.missingGlyphs || [];
+  const missingGlyphError = missingGlyphs.length
+    ? `Missing glyphs in selected font: ${missingGlyphs
+        .slice(0, 12)
+        .map(({ char, codePoint }) => `${char} (U+${codePoint.toString(16).toUpperCase()})`)
+        .join(
+          ', ',
+        )}${missingGlyphs.length > 12 ? `, and ${missingGlyphs.length - 12} more` : ''}. Load a font containing this character.`
+    : null;
   if (attachment) {
     const source = context.textPathSource(attachment.nodeId);
     if (source.unstable)
@@ -113,6 +125,8 @@ export function evaluateText(_operation, read, context) {
     pairKerning: layout.pairKerning,
     reason: layout.characterReason,
     suspended: layout.characterSuspended,
+    missingGlyphs,
+    missingGlyphError,
   });
   result.characterOccurrences = [
     {

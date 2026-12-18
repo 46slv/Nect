@@ -3,21 +3,13 @@ export const WORKSPACE_SURFACES = Object.freeze(
     { id: 'assets', side: 'left', label: 'Toggle Assets panel', kind: 'portal' },
     { id: 'colors', side: 'left', label: 'Toggle Shared Colors panel' },
     { id: 'effects', side: 'left', label: 'Toggle Effects panel', selector: '.effects-panel' },
-    {
-      id: 'layers',
-      side: 'right',
-      label: 'Focus Layers',
-      selector: '.layers',
-      coVisible: 'editing',
-      split: Object.freeze({ defaultPercent: 38, minPixels: 80, label: 'Layers' }),
-    },
+    { id: 'layers', side: 'right', label: 'Toggle Layers panel', selector: '.layers' },
     { id: 'align', side: 'right', label: 'Toggle Alignment panel', selector: '.alignment-panel' },
     {
       id: 'inspector',
       side: 'right',
-      label: 'Focus Inspector',
+      label: 'Toggle Inspector panel',
       selector: '.inspector',
-      coVisible: 'editing',
       toolsShelf: 'Inspector',
     },
   ].map(Object.freeze),
@@ -205,27 +197,8 @@ export function resolveWorkspaceSurfaces(declarations, adapters) {
       !item.label ||
       (item.selector !== undefined &&
         (typeof item.selector !== 'string' || !/^\.[a-z][a-z0-9-]*$/.test(item.selector))) ||
-      (item.coVisible !== undefined &&
-        (typeof item.coVisible !== 'string' ||
-          !/^[a-z][a-z0-9-]*$/.test(item.coVisible) ||
-          !item.selector)) ||
       (item.toolsShelf !== undefined &&
-        (typeof item.toolsShelf !== 'string' ||
-          !item.toolsShelf ||
-          !item.selector ||
-          !item.coVisible)) ||
-      (item.split !== undefined &&
-        (!item.coVisible ||
-          !item.split ||
-          typeof item.split !== 'object' ||
-          Array.isArray(item.split) ||
-          !Number.isFinite(item.split.defaultPercent) ||
-          item.split.defaultPercent <= 0 ||
-          item.split.defaultPercent >= 100 ||
-          !Number.isFinite(item.split.minPixels) ||
-          item.split.minPixels <= 0 ||
-          typeof item.split.label !== 'string' ||
-          !item.split.label))
+        (typeof item.toolsShelf !== 'string' || !item.toolsShelf || !item.selector))
     )
       throw Error('Invalid workspace surface declaration');
     ids.add(item.id);
@@ -266,16 +239,5 @@ export function resolveWorkspaceSurfaces(declarations, adapters) {
     throw Error('Unknown workspace surface adapter');
   if (resolved.filter((item) => item.toolsShelf).length > 1)
     throw Error('Invalid workspace tools shelf');
-  for (const entry of resolved.filter((item) => item.coVisible)) {
-    const group = resolved.filter((item) => item.coVisible === entry.coVisible);
-    if (
-      group.length < 2 ||
-      group.filter((item) => item.split).length > 1 ||
-      (entry.split && group.length !== 2) ||
-      new Set(group.map((item) => item.selector)).size !== group.length ||
-      group.some((item) => item.side !== entry.side)
-    )
-      throw Error('Invalid co-visible workspace group');
-  }
   return Object.freeze(resolved);
 }
