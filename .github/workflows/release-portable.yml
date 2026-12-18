@@ -1,0 +1,188 @@
+name: Release Windows portable
+
+on:
+  workflow_run:
+    workflows: ["Verify Windows desktop"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nect-portable-release
+  cancel-in-progress: false
+
+jobs:
+  publish-portable:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - name: Resolve target commit
+        id: target
+        shell: pwsh
+        run: |
+          $sha = if ('${{ github.event_name }}' -eq 'workflow_run') {
+            '${{ github.event.workflow_run.head_sha }}'
+          } else {
+            '${{ github.sha }}'
+          }
+          if ($sha -cnotmatch '^[0-9a-f]{40}$') {
+            throw "Invalid target commit SHA: $sha"
+          }
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.target.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+          package-manager-cache: false
+
+      - name: Select Rust toolchain
+        shell: pwsh
+        working-directory: desktop
+        run: rustup default stable
+
+      - name: Install desktop dependencies
+        shell: pwsh
+        working-directory: desktop
+        run: npm ci
+
+      - name: Check native build configuration
+        shell: pwsh
+        working-directory: desktop
+        run: npm run check:native-build
+
+      - name: Build frontend
+        shell: pwsh
+        working-directory: desktop
+        run: npm run build
+
+      - name: Build Windows portable executable
+        shell: pwsh
+        working-directory: desktop
+        env:
+          GITHUB_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          $head = (git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($head -cne $env:GITHUB_SHA) {
+            throw "Checked out HEAD ($head) does not match target SHA ($env:GITHUB_SHA)"
+          }
+          npx --yes @tauri-apps/cli@2.12.3 build --no-bundle --ci -- --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath 'src-tauri/target/release/nect-svg-desktop.exe' -PathType Leaf)) {
+            throw 'Portable executable is missing after build'
+          }
+
+      - name: Prepare portable release assets and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $commit = (git rev-parse HEAD).Trim().ToLowerInvariant()
+          if ($commit -cne $env:TARGET_SHA) {
+            throw "Checked out HEAD ($commit) does not match target SHA ($env:TARGET_SHA)"
+          }
+          $shortCommit = $commit.Substring(0, 8)
+          $rawSubject = (git log -1 --pretty=%s HEAD).Trim()
+          $cleanSubject = [regex]::Replace($rawSubject, '[\x00-\x1F\x7F]', ' ').Trim()
+          if ([string]::IsNullOrWhiteSpace($cleanSubject)) {
+            $cleanSubject = "Build $shortCommit"
+          }
+          if ($cleanSubject.Length -gt 200) {
+            $cleanSubject = $cleanSubject.Substring(0, 200).TrimEnd()
+          }
+          $pkg = Get-Content -LiteralPath 'desktop/package.json' -Raw | ConvertFrom-Json
+          $version = [string]$pkg.version
+          $exePath = 'desktop/src-tauri/target/release/nect-svg-desktop.exe'
+          $exeInfo = Get-Item -LiteralPath $exePath
+          $sha256 = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $publishedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
+
+          $staging = Join-Path $env:RUNNER_TEMP 'nect-portable-release'
+          if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          $stagedExe = Join-Path $staging 'nect-svg-desktop.exe'
+          $stagedJson = Join-Path $staging 'latest.json'
+          Copy-Item -LiteralPath $exePath -Destination $stagedExe -Force
+
+          $tag = 'latest-main'
+          $repo = '${{ github.repository }}'
+          $downloadUrl = "https://github.com/$repo/releases/download/$tag/nect-svg-desktop.exe"
+          $releaseUrl = "https://github.com/$repo/releases/tag/$tag"
+          $metadata = [ordered]@{
+            schemaVersion = 1
+            channel = 'main'
+            version = $version
+            commit = $commit
+            shortCommit = $shortCommit
+            commitSubject = $cleanSubject
+            publishedAt = $publishedAt
+            assetName = 'nect-svg-desktop.exe'
+            downloadUrl = $downloadUrl
+            releaseUrl = $releaseUrl
+            sha256 = $sha256
+            size = [long]$exeInfo.Length
+          }
+          $metadataJson = $metadata | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText($stagedJson, $metadataJson + "`n", [System.Text.UTF8Encoding]::new($false))
+
+          $notes = @(
+            "Rolling Windows portable build from ``main``."
+            ""
+            "- Version: ``$version``"
+            "- Commit: ``$commit`` ($cleanSubject)"
+            "- Published: ``$publishedAt``"
+            "- SHA-256: ``$sha256``"
+            "- Size: $($exeInfo.Length) bytes"
+          ) -join "`n"
+
+          $releaseExists = $false
+          $null = gh release view $tag --repo $repo 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $releaseExists = $true
+          }
+
+          if ($releaseExists) {
+            $null = gh api "repos/$repo/git/ref/tags/$tag" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              gh api -X PATCH "repos/$repo/git/refs/tags/$tag" -f "sha=$commit" -F "force=true"
+            } else {
+              gh api -X POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$commit"
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            gh release upload $tag $stagedExe $stagedJson --repo $repo --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            gh release edit $tag --repo $repo --title "Nect Desktop (Latest main)" --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $tag $stagedExe $stagedJson `
+              --repo $repo `
+              --target $commit `
+              --title "Nect Desktop (Latest main)" `
+              --notes $notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

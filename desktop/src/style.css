@@ -945,14 +945,79 @@ header {
 .status {
   height: 29px;
   border-top: 1px solid var(--line);
-  padding: 6px 12px;
+  padding: 4px 12px;
   display: flex;
+  align-items: center;
   gap: 12px;
   background: white;
   color: #53616c;
 }
 .status.error {
   color: #983d21;
+}
+.status-update-button {
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  border-color: #9cb4c5;
+  background: #f0f5f8;
+  color: #264257;
+}
+.status-update-button:hover:not(:disabled) {
+  background: #e1ebf1;
+  border-color: var(--selection);
+}
+.portable-update-dialog {
+  width: min(440px, calc(100vw - 24px));
+  box-sizing: border-box;
+}
+.portable-update-dialog form {
+  display: grid;
+  gap: 10px;
+}
+.portable-update-dialog h3,
+.portable-update-dialog p {
+  margin: 0;
+}
+.portable-update-meta {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.portable-update-subject-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.portable-update-subject {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f7f9fb;
+  overflow-wrap: anywhere;
+}
+.portable-update-dirty {
+  padding: 8px 10px;
+  border: 1px solid #d9b68c;
+  border-radius: 6px;
+  background: #fdf6ec;
+  color: #6b4416;
+  font-size: 12px;
+}
+.portable-update-status:empty {
+  display: none;
+}
+.portable-update-status[data-error='true'] {
+  color: #983d21;
+}
+.portable-update-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.portable-update-dialog [data-update-action='apply'] {
+  background: #eef3f7;
+  border-color: var(--selection);
 }
 input[type='color'] {
   padding: 2px;

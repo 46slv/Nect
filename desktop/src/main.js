@@ -125,6 +125,13 @@ import { anchorDistributions } from './point-distribution.js';
 import { ensureCommandMenus } from './command-menus.js';
 import { ensureBoundaryControls, syncBoundaryViewerMode } from './boundary-controls.js';
 import { ensureBuildInfo } from './build-info.js';
+import {
+  createPortableUpdater,
+  RELEASE_PAGE_URL,
+  checkForUpdate,
+  applyPortableUpdate,
+  openReleasePage,
+} from './portable-updater.js';
 import { keyerInputPickContext, planKeyerInputPick } from './keyer-input-pick.js';
 import { openKeyerInputPicker } from './keyer-input-picker.js';
 import { MAX_MASK_FEATHER } from './appearance-mask.js';
@@ -1657,6 +1664,25 @@ const recovery = desktop
       status: updateRecoveryStatus,
     })
   : null;
+const portableUpdater = createPortableUpdater({
+  isDesktop: desktop,
+  document,
+  checkForUpdate,
+  applyPortableUpdate,
+  openReleasePage,
+  releasePageUrl: RELEASE_PAGE_URL,
+  isDirty: () => documents.dirty,
+  hasPendingEdits: () => documents.hasPendingEdits() || closeHasPendingEdits(),
+  guardUnsaved: async (action) => {
+    const approved = await documents.guard(action);
+    updateDocumentStatus();
+    return approved;
+  },
+  flushRecovery: () => recovery?.flush(),
+  notify,
+  onDialogOpen: () => updateLayerDeletionControls(),
+  onDialogClose: () => updateLayerDeletionControls(),
+});
 let openRequest = 0,
   imageRequest = 0,
   imagePick = null,
@@ -7314,6 +7340,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   ensureBoundaryControls(app, document);
   workspacePanels.refresh();
   ensureBuildInfo(app, document);
+  portableUpdater.sync(app);
   fitCanvas();
   compactTextInspector();
   if (canvasEditor && canvasTextEdit && current().id === canvasTextEdit.layerId)
@@ -12567,6 +12594,14 @@ app.addEventListener('click', async (e) => {
             document.querySelector('.graph-scroll').scrollTo(0, 0);
           }
           break;
+        case 'check-updates': {
+          void portableUpdater.checkManually(app);
+          break;
+        }
+        case 'review-update': {
+          portableUpdater.openUpdateDialog(app);
+          break;
+        }
         case 'help': {
           let dialog = document.createElement('dialog');
           dialog.innerHTML =
@@ -19553,6 +19588,7 @@ app.addEventListener('click', async (event) => {
 const commandMenuObserver = new MutationObserver(() => {
   ensureCommandMenus(app, document, uiSound);
   ensureBuildInfo(app, document);
+  portableUpdater.sync(app);
 });
 commandMenuObserver.observe(app, { childList: true });
 app.append(document.createComment('command-menu-init'));
@@ -19598,6 +19634,9 @@ document.addEventListener('keydown', (event) => {
   }
 });
 render();
+if (desktop) {
+  Promise.resolve().then(() => void portableUpdater.startAutomaticCheck(app));
+}
 document.addEventListener('click', (event) => {
   // Keep the live file input attached until the font chooser returns.
   if (
