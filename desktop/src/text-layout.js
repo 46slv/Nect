@@ -112,6 +112,39 @@ function transformed(path, transform) {
   });
   return result;
 }
+/** Some fonts declare .notdef with an empty outline. Missing characters still
+ * need visible hollow placeholders, built from the font's own metrics so they
+ * keep the line's scale and advance without inventing replacement glyphs. */
+function missingGlyphOutline(font, glyph, size) {
+  const scale = size / font.unitsPerEm,
+    advance = (glyph.advanceWidth || font.unitsPerEm) * scale,
+    inset = size * 0.05,
+    width = Math.max(advance - inset * 2, size * 0.4),
+    left = (advance - width) / 2,
+    right = left + width,
+    top = -Math.max(font.ascender || 0, font.unitsPerEm * 0.4) * scale * 0.75,
+    bottom = Math.max(-(font.descender || 0), font.unitsPerEm * 0.1) * scale * 0.75,
+    stroke = Math.min(width, bottom - top) * 0.1,
+    box = new opentype.Path();
+  // Outer contour and an opposite-winding inner contour keep the box hollow.
+  box.moveTo(left, top);
+  box.lineTo(right, top);
+  box.lineTo(right, bottom);
+  box.lineTo(left, bottom);
+  box.close();
+  box.moveTo(left + stroke, top + stroke);
+  box.lineTo(left + stroke, bottom - stroke);
+  box.lineTo(right - stroke, bottom - stroke);
+  box.lineTo(right - stroke, top + stroke);
+  box.close();
+  return box;
+}
+function glyphOutline(glyph, font, x, y, size) {
+  const path = glyph.getPath(x, y, size);
+  return glyph.index === 0 && !path.commands.length
+    ? transformed(missingGlyphOutline(font, glyph, size), (gx, gy) => [gx + x, gy + y])
+    : path;
+}
 /** Shape once per hard-line/font/size run. Fitting and rendering reuse these exact records.
  * Positions include pair kerning/tracking; an endpoint uses its own advance, never the
  * next pair's contribution. Prefix differences make every candidate measurement O(1).
@@ -449,7 +482,7 @@ export function layoutText(
         const cursor = position[0] + record.x - shapedWrap.records[span.sourceStart].x;
         const baseline = position[1] + lineOffsets[line] - style.baselineShift;
         const start = path.commands.length,
-          raw = glyph.getPath(cursor, baseline, style.size);
+          raw = glyphOutline(glyph, style.font, cursor, baseline, style.size);
         append(
           style.width === 1 && style.height === 1
             ? raw
@@ -528,7 +561,7 @@ export function layoutText(
               height = characterStyle.height,
               baseline = y - characterStyle.baselineShift,
               start = path.commands.length;
-            const raw = glyph.getPath(cursor, baseline, style.size);
+            const raw = glyphOutline(glyph, style.font, cursor, baseline, style.size);
             append(
               width === 1 && height === 1
                 ? raw
@@ -613,7 +646,7 @@ export function layoutText(
           style,
           char,
         ),
-        raw = glyph.getPath(0, 0, activeSize);
+        raw = glyphOutline(glyph, activeFont, 0, 0, activeSize);
       let outline;
       if (sideways) {
         const center = ((activeFont.ascender + activeFont.descender) * localScale) / 2;
