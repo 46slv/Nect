@@ -4688,6 +4688,12 @@ input[data-color-scrub-step] {
   padding: 0;
   right: var(--stage-right, 0px);
 }
+/* The Artboard boundary bar floats above the bottom-right corner of the
+   editing drawer. Reserve its band inside the drawer's own box so no panel
+   control scrolls underneath the boundary chrome's hit target. */
+.workspace-drawer[data-drawer-side='right'] {
+  padding-bottom: var(--boundary-toolbar-height, 32px);
+}
 .workspace-drawer-left {
   left: var(--stage-left, 48px);
   right: auto;

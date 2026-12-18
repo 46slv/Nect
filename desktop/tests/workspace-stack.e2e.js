@@ -83,6 +83,32 @@ const panelState = () =>
       ),
     };
   });
+// The Artboard boundary bar floats over the drawer's bottom-right corner. An
+// open panel's scrollport must stop above that bar so its lowest controls stay
+// hit-testable instead of being intercepted by the boundary chrome.
+const assertBoundaryClearance = async (selector, label) => {
+  const panel = page.locator(`[data-drawer-side="right"] ${selector}`);
+  await panel.waitFor({ state: 'visible' });
+  const report = await panel.evaluate((element) => {
+    const bar = document.querySelector('.graph-panel > .canvas-toolbar').getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.right - 24, rect.bottom - 6);
+    return {
+      bottom: rect.bottom,
+      barTop: bar.top,
+      bottomRightHit: !!hit && (element === hit || element.contains(hit)),
+    };
+  });
+  assert.ok(
+    report.bottom <= report.barTop + 1,
+    `${label}: ${selector} scrollport clears the artboard boundary bar: ${JSON.stringify(report)}`,
+  );
+  assert.equal(
+    report.bottomRightHit,
+    true,
+    `${label}: ${selector} bottom-right content stays hit-testable: ${JSON.stringify(report)}`,
+  );
+};
 try {
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:5173');
   await page.waitForFunction(() => window.nect);
@@ -154,6 +180,7 @@ try {
   assert.equal(await layersRail.evaluate((button) => button === document.activeElement), true);
   await layersRail.click();
   assert.equal((await panelState()).layers.visible, true);
+  await assertBoundaryClearance('.layers', 'layers open');
   // Switching among the three right rail buttons always shows exactly one panel.
   await inspectorRail.click();
   let state = await panelState();
@@ -165,6 +192,7 @@ try {
     ['false', 'false', 'true'],
   );
   assert.equal(await inspector.evaluate((element) => element === document.activeElement), true);
+  await assertBoundaryClearance('.inspector', 'inspector open');
   await alignRail.click();
   state = await panelState();
   assert.equal(state.layers.visible, false);
@@ -175,6 +203,7 @@ try {
     ['false', 'true', 'false'],
   );
   assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'true');
+  await assertBoundaryClearance('.alignment-panel', 'alignment open');
   await alignRail.click();
   assert.deepEqual((await panelState()).drawer, { hidden: true, inert: true });
   assert.equal(await toolbarAlign.getAttribute('aria-pressed'), 'false');
@@ -221,6 +250,7 @@ try {
   });
   const inspectorScroll = await inspector.evaluate((element) => element.scrollTop);
   assert.ok(inspectorScroll > 0, 'the single Inspector panel scrolls independently');
+  await assertBoundaryClearance('.inspector', 'inspector scrolled');
   await layersRail.click();
   assert.equal(await layers.evaluate((element) => element.scrollTop), layersScroll);
   await inspectorRail.click();

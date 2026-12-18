@@ -51,8 +51,11 @@ dismisses the appropriate transient panel or drawer. A closed panel must not
 expose interactive hit surfaces.
 In Viewers mode the left Assets/Color overlay is temporarily hidden and inert,
 while the right editing panel remains available for viewer assignment; returning
-to Artwork restores the retained left panel if no other drawer replaced it. A minimum upper-pane height keeps
-the edge controls usable at a short split while preserving the graph below.
+to Artwork restores the retained left panel if no other drawer replaced it. The
+open right drawer reserves the lower Artboard boundary bar's height inside its
+own box, so its scrollport ends above that bar and the bar never intercepts the
+panel's bottom-right controls. A minimum upper-pane height keeps the edge
+controls usable at a short split while preserving the graph below.
 
 ## Design and evidence
 
@@ -65,7 +68,8 @@ motion. Narrow windows constrain secondary overlays rather than changing the
 Artboard/graph layout; reduced motion does not remove state feedback.
 
 Verify both fit and manual canvas transforms, unchanged graph geometry,
-exclusive side switching, single right-panel toggles and dismissal, native asset drag/cancel and stale
+exclusive side switching, single right-panel toggles and dismissal, boundary-bar
+clearance for each open right panel, native asset drag/cancel and stale
 requests, focus/IME and modal Escape, and same-condition rendered states. A
 passing browser test is not Windows native GUI or commercial-font acceptance.
 
