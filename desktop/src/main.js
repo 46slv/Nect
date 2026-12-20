@@ -885,6 +885,7 @@ import {
   resolveArtworkDuplicateSelection,
 } from './artwork-creation.js';
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
+import { resolveArtworkQuickControls } from './artwork-quick-controls.js';
 import { artworkAlignments } from './artwork-alignment.js';
 import { artworkDistributions } from './artwork-distribution.js';
 import { artworkGapDistributions } from './artwork-gap-distribution.js';
@@ -1799,6 +1800,7 @@ function selectionSignature(state) {
 function restoreHistorySelection(state) {
   ({ activeLayer, selected, artworkTarget } = state);
   artworkSelection = new Set(state.artworkSelection);
+  if (artworkTarget && artworkSelection.has(artworkTarget)) activeLayer = artworkTarget;
   selection = new Set(state.selection);
   characterEdit = state.characterEdit ? structuredClone(state.characterEdit) : null;
   if (state.restoreEditSelection) {
@@ -5124,7 +5126,7 @@ function booleanField(n, key, q, name, locked) {
   }
   return `<div class="authored-control"><div class="base-inputs"><label class="base-component">Base${control}</label></div><output class="parameter-result" aria-label="${esc(name)} result"${issue}>${q.source ? 'Connected result' : 'Result'} · ${esc(String(result))}</output>${q.expression ? `<details class="parameter-expression"><summary>${q.source ? 'Expression paused by connection' : 'Expression'}</summary><input class="expression" aria-label="${esc(name)} expression" data-expression value="${esc(q.expression)}" ${disabled}></details>` : ''}</div>`;
 }
-function field(n, key, q, inspector = false) {
+function field(n, key, q, inspector = false, overrides = {}) {
   let source = current().nodes.find((x) => x.id === q.source),
     locked =
       q.locked ||
@@ -5301,6 +5303,9 @@ function field(n, key, q, inspector = false) {
           ? String.fromCharCode(65 + index)
           : `Input ${index + 1}`;
   }
+  if (overrides.name) name = overrides.name;
+  const axisName = (i) =>
+    q.type === 'Vector2' ? ` ${overrides.axisLabels?.[i] ?? (i ? 'Y' : 'X')}` : '';
   const angleDial = inspector && n.type === 'Geometry Repeater' && key === 'rotation';
   let control;
   const connectLabel =
@@ -5382,7 +5387,7 @@ function field(n, key, q, inspector = false) {
     const baseInputs = (q.type === 'Vector2' ? q.value : [q.value])
       .map(
         (v, i) =>
-          `<label class="base-component">${q.type === 'Vector2' ? (i ? 'Base Y' : 'Base X') : 'Base'}<input type="number" step="any" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + ' base' + (q.type === 'Vector2' ? (i ? ' Y' : ' X') : ''))}" data-base data-axis="${i}" value="${v * factor}" ${baseLocked ? 'disabled' : ''}></label>`,
+          `<label class="base-component">${q.type === 'Vector2' ? (i ? 'Base Y' : 'Base X') : 'Base'}<input type="number" step="any" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + ' base' + axisName(i))}" data-base data-axis="${i}" value="${v * factor}" ${baseLocked ? 'disabled' : ''}></label>`,
       )
       .join('');
     let result,
@@ -5404,7 +5409,7 @@ function field(n, key, q, inspector = false) {
     control = (q.type === 'Vector2' ? displayed : [displayed])
       .map(
         (v, i) =>
-          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + (q.type === 'Vector2' ? (i ? ' Y' : ' X') : ''))}" data-value data-axis="${i}" value="${v === null ? '' : Number(['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) || (n.type === 'Geometry Repeater' && key === 'rotation') ? v : ((v * factor).toFixed?.(3) ?? v))}" ${locked ? 'disabled' : ''}>`,
+          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + axisName(i))}" data-value data-axis="${i}" value="${v === null ? '' : Number(['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) || (n.type === 'Geometry Repeater' && key === 'rotation') ? v : ((v * factor).toFixed?.(3) ?? v))}" ${locked ? 'disabled' : ''}>`,
       )
       .join('');
   if (angleDial && !q.source && !q.expression) control += repeaterAngleControl(n, q);
@@ -6840,6 +6845,39 @@ function mountSelectionViewers(doc, l, n, results) {
   });
 }
 
+function artworkQuickField(layer, descriptor) {
+  const node = layer.nodes.find((candidate) => candidate.id === descriptor.nodeId),
+    q = node && parameter(node, descriptor.key);
+  if (!q) return '';
+  return field(node, descriptor.key, q, true, {
+    name: descriptor.label,
+    axisLabels: descriptor.axisLabels,
+  });
+}
+function artworkQuickControlsMarkup(layer) {
+  if (activeLayer !== layer.id || artworkTarget !== layer.id || artworkSelection.size !== 1)
+    return '';
+  const quick = resolveArtworkQuickControls(layer);
+  if (!quick.supported)
+    return `<section class="artwork-quick-properties" data-quick-controls="unsupported" data-quick-layer="${esc(layer.id)}" aria-label="Quick properties"><p class="artwork-quick-reason">${esc(quick.reason)}</p>${quick.focusNodeId ? `<button type="button" class="mini" data-select-artwork-node="${esc(quick.focusNodeId)}" data-quick-layer="${esc(layer.id)}">Select node in graph</button>` : ''}</section>`;
+  const geometry = [...quick.geometry, ...(quick.transform?.fields || [])],
+    sections = [];
+  if (geometry.length)
+    sections.push(
+      `<section class="artwork-quick-section" data-quick-section="geometry"><h4>Geometry</h4>${geometry.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
+    );
+  if (quick.fill)
+    sections.push(
+      `<section class="artwork-quick-section" data-quick-section="fill"><h4>Fill</h4>${quick.fill.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
+    );
+  if (quick.stroke) {
+    const stroke = layer.nodes.find((candidate) => candidate.id === quick.stroke.nodeId);
+    sections.push(
+      `<section class="artwork-quick-section" data-quick-section="stroke"><h4>Stroke</h4>${quick.stroke.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}${stroke ? strokeControls(stroke) : ''}</section>`,
+    );
+  }
+  return `<section class="artwork-quick-properties" data-quick-controls="supported" data-quick-layer="${esc(layer.id)}" aria-label="Quick properties">${sections.join('')}</section>`;
+}
 function inspectorMarkup(n, l, result, results, move, duplication) {
   return `${n ? `<h3 class="inspector-node-title">${esc(nodeDisplayName(n))}</h3><p class="inspector-node-type">Node · ${esc(nodeTypeLabel(n.type))} · ${outputType(n) || 'Scalar X/Y'}</p>` : ''}${sourceNavigationPanel()}${penDraft ? '<p role="status">Draft curve. Finish to edit its graph and properties; Cancel path discards it.</p><div inert>' : ''}${
     n
@@ -6857,7 +6895,7 @@ function inspectorMarkup(n, l, result, results, move, duplication) {
           .map(([k, q]) => field(n, k, q, true))
           .join('')}`
       : artworkTarget
-        ? `<h3>Artwork · ${artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name)}</h3><button data-duplicate-artwork="${esc(l.id)}" ${!duplication.supported || deletionBusy() ? 'disabled' : ''} title="${esc(duplication.supported ? 'Create independent copies immediately above each source at the same coordinates (one Undo)' : duplication.reason)}">Duplicate in place</button><p class="artwork-duplicate-status">${esc(duplication.supported ? '' : duplication.reason)}</p>${artworkSelection.size > 1 ? `<p class="artwork-active">Active layer ${esc(l.name)}</p>` : ''}<p class="artwork-move-status">${esc(move.supported ? 'Drag artwork to move' : move.reason)}</p>`
+        ? `<h3>Artwork · ${artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name)}</h3><button data-duplicate-artwork="${esc(l.id)}" ${!duplication.supported || deletionBusy() ? 'disabled' : ''} title="${esc(duplication.supported ? 'Create independent copies immediately above each source at the same coordinates (one Undo)' : duplication.reason)}">Duplicate in place</button><p class="artwork-duplicate-status">${esc(duplication.supported ? '' : duplication.reason)}</p>${artworkSelection.size > 1 ? `<p class="artwork-active">Active layer ${esc(l.name)}</p>` : ''}<p class="artwork-move-status">${esc(move.supported ? 'Drag artwork to move' : move.reason)}</p>${artworkQuickControlsMarkup(l)}`
         : hasEmptyOutput(l)
           ? '<h3>Empty composition</h3>'
           : '<p>Select artwork or a graph node.</p>'
@@ -7179,6 +7217,14 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     artworkTarget = null;
     artworkSelection = new Set();
   }
+  // Authoring controls resolve their target through current()/activeLayer.
+  // A single artwork selection must therefore keep the artwork layer active.
+  if (
+    artworkTarget &&
+    artworkSelection.has(artworkTarget) &&
+    history.doc.layers.some((l) => l.id === artworkTarget)
+  )
+    activeLayer = artworkTarget;
   if (selected && !current().nodes.some((n) => n.id === selected)) selected = null;
   if (penId && !current().nodes.some((n) => n.id === penId && n.type === 'Curve')) penId = null;
   if (!selection.has(selected)) selection = new Set(selected ? [selected] : []);
@@ -10035,6 +10081,35 @@ function deleteArtwork(layerId) {
     notify(error.message, true);
   }
 }
+function selectArtworkGraphNode(nodeId, layerId, button) {
+  // An Inspector fallback button selects exactly the node it names on the
+  // artwork layer it was rendered for, then hands the view to the graph.
+  if (
+    deletionBusy() ||
+    variableAction ||
+    !app.contains(button) ||
+    artworkTarget !== layerId ||
+    activeLayer !== layerId ||
+    artworkSelection.size !== 1 ||
+    !artworkSelection.has(layerId)
+  )
+    return;
+  const layer = current(),
+    node = layer?.nodes.find((entry) => entry.id === nodeId);
+  if (!layer || layer.id !== layerId || !node) return;
+  artworkTarget = null;
+  artworkSelection = new Set();
+  selected = node.id;
+  selection = new Set([selected]);
+  selectedGuide = null;
+  characterEdit = null;
+  pointSelection = { nodeId: null, ids: new Set() };
+  pointFocus = null;
+  pointHover = null;
+  render();
+  document.querySelector('.graph-scroll')?.focus({ preventScroll: true });
+  revealNode(selected);
+}
 function duplicateArtwork(layerId, selectionKey) {
   // A stale/forced click must not finish a draft, cancel a gesture, or duplicate
   // whichever layer happens to be active after the original button was rendered.
@@ -11299,6 +11374,7 @@ function restoreCompositionViewState() {
   selection = new Set(state.selection);
   artworkTarget = state.artworkTarget;
   artworkSelection = new Set(state.artworkSelection);
+  if (artworkTarget && artworkSelection.has(artworkTarget)) activeLayer = artworkTarget;
   pointSelection = {
     nodeId: state.pointSelection.nodeId,
     ids: new Set(state.pointSelection.ids),
@@ -12375,6 +12451,10 @@ app.addEventListener('click', async (e) => {
   }
   if (d.duplicateArtwork !== undefined) {
     if (app.contains(b)) duplicateArtwork(d.duplicateArtwork, d.duplicateSelection);
+    return;
+  }
+  if (d.selectArtworkNode !== undefined) {
+    selectArtworkGraphNode(d.selectArtworkNode, d.quickLayer, b);
     return;
   }
   // Layer deletion must never auto-finish a Pen draft or cancel a live gesture.
