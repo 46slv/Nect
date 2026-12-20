@@ -50,6 +50,13 @@ export function ensureCommandMenus(app, document, uiSound = null) {
     'add-composition',
     'asset-library',
   ]);
+  if (header.querySelector('[data-action="project-manager"]')) {
+    const projectManager = document.createElement('button');
+    projectManager.type = 'button';
+    projectManager.dataset.action = 'project-manager-menu';
+    projectManager.textContent = 'Project Manager';
+    project.querySelector('.command-menu-items').prepend(projectManager);
+  }
   const renameComposition = document.createElement('button');
   renameComposition.type = 'button';
   renameComposition.dataset.action = 'rename-composition';

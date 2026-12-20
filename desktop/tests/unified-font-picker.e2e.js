@@ -50,6 +50,7 @@ await page.route('**/src/storage.js', (route) =>
     contentType: 'text/javascript',
     body: `export * from '/src/storage.js?unified-font-original';
 export const desktop = true;
+export const getProjectLibraryState = async () => null;
 export const beginRecovery = async () => 'unified-font-browser-test';
 export const writeRecovery = async () => Date.now(), listRecovery = async () => [];
 export const readRecovery = async () => '', acknowledgeRecovery = async () => {};

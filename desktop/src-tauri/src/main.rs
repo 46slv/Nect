@@ -13,6 +13,8 @@ mod build_identity_config;
 mod build_identity_sources;
 mod desktop_font_layout;
 mod document_storage;
+mod file_association;
+mod fs_resilience;
 mod os_font_outlines;
 mod private_fonts;
 #[cfg(feature = "recovery-acceptance-test")]
@@ -23,12 +25,15 @@ use document_storage::{
     CloseGuard, Documents,
 };
 use os_font_outlines::{list_os_outline_fonts, outline_os_text};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 #[rustfmt::skip]
 mod system_fonts;
 use acceptance_storage::RunStorage;
+mod project_library;
 mod recovery_storage;
+mod single_instance;
 mod updater;
+use project_library::ProjectLibrary;
 use recovery_storage::{
     acknowledge_recovery, begin_recovery, list_recovery, read_recovery, write_recovery, Recovery,
 };
@@ -62,7 +67,7 @@ fn open_document(
 ) -> Result<Option<String>, String> {
     let Some(path) = storage
         .dialog(&window)
-        .add_filter("Nect project", &["json"])
+        .add_filter("Nect project", &["nect", "json"])
         .pick_file()
     else {
         return Ok(None);
@@ -219,7 +224,10 @@ fn acceptance_window(
     Ok(Some(window))
 }
 
-fn run() -> Result<(), String> {
+fn run(
+    startup_open: Option<std::path::PathBuf>,
+    single_guard: Option<single_instance::PrimaryGuard>,
+) -> Result<(), String> {
     if let Ok(exe) = std::env::current_exe() {
         let _ = updater::cleanup_update_leftovers(&exe);
     }
@@ -230,6 +238,7 @@ fn run() -> Result<(), String> {
         updater::cleanup_stale_update_helpers();
     });
     let requested = std::env::var_os(acceptance_storage::ROOT_ENV);
+    let single_instance_active = single_guard.is_some();
     #[cfg(feature = "recovery-acceptance-test")]
     recovery_acceptance_gate::require_isolation(requested.is_some())?;
     let mut context = tauri::generate_context!();
@@ -262,6 +271,7 @@ fn run() -> Result<(), String> {
         .manage(Catalog::default())
         .manage(private_fonts::PrivateFonts::default())
         .manage(Recovery::default())
+        .manage(ProjectLibrary::default())
         .invoke_handler(tauri::generate_handler![
             build_identity::query_build_identity,
             updater::check_for_update,
@@ -297,7 +307,25 @@ fn run() -> Result<(), String> {
             write_recovery,
             list_recovery,
             read_recovery,
-            acknowledge_recovery
+            acknowledge_recovery,
+            project_library::get_project_library_state,
+            project_library::pick_and_add_project_location,
+            project_library::set_default_project_location,
+            project_library::rename_project_location,
+            project_library::remove_project_location,
+            project_library::list_library_entries,
+            project_library::create_library_folder,
+            project_library::create_project_in_library,
+            project_library::open_project_from_path,
+            project_library::rename_library_project,
+            project_library::duplicate_library_project,
+            project_library::delete_library_project,
+            project_library::reveal_in_explorer,
+            project_library::save_project_thumbnail,
+            project_library::consume_startup_open_file,
+            file_association::get_nect_file_association_status,
+            file_association::register_nect_file_association,
+            file_association::unregister_nect_file_association
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -319,6 +347,37 @@ fn run() -> Result<(), String> {
             };
             app.state::<asset_library::AssetLibrary>().0.lock().map_err(|_| "Library unavailable")?.initialize(recovery_root.clone().map(|p| p.join("graphic-library-v1.json")));
             app.state::<Recovery>().initialize(recovery_root);
+            // Project library settings and thumbnails live in app data, or
+            // inside the isolated acceptance root when that mode is active.
+            let library_root = if window_storage.0.is_some() {
+                Ok(window_storage
+                    .data_root()
+                    .ok_or("Missing acceptance storage root")?)
+            } else {
+                app.path().app_local_data_dir().map_err(|e| e.to_string())
+            };
+            let library = app.state::<ProjectLibrary>();
+            library.initialize(library_root);
+            if let Some(path) = &startup_open {
+                let _ = library.offer_external_path(path);
+            }
+            if single_instance_active {
+                let handle = app.handle().clone();
+                let exe = std::env::current_exe().unwrap_or_default();
+                single_instance::listen(&exe, move |maybe_path| {
+                    if let Some(path) = maybe_path {
+                        let library = handle.state::<ProjectLibrary>();
+                        if let Ok(Some(display)) = library.offer_external_path(&path) {
+                            let _ = handle.emit(single_instance::OPEN_FILE_EVENT, display);
+                        }
+                    }
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                });
+            }
             if let Some(config) = window {
                 let paths = window_storage
                     .0
@@ -335,21 +394,39 @@ fn run() -> Result<(), String> {
         })
         .run(context)
         .expect("Could not start Nect SVG");
+    let _keep_alive = single_guard;
     Ok(())
 }
 
 fn main() {
     let mut args = std::env::args_os();
     let _program = args.next();
-    if args.next().as_deref() == Some(std::ffi::OsStr::new(updater::HELPER_FLAG)) {
-        let rest: Vec<_> = args.collect();
-        if let Err(error) = updater::run_apply_update_helper(&rest) {
+    let rest: Vec<std::ffi::OsString> = args.collect();
+    if rest.first().map(std::ffi::OsString::as_os_str)
+        == Some(std::ffi::OsStr::new(updater::HELPER_FLAG))
+    {
+        if let Err(error) = updater::run_apply_update_helper(&rest[1..]) {
             eprintln!("Nect SVG update helper failed: {error}");
             std::process::exit(3);
         }
         return;
     }
-    if let Err(error) = run() {
+    let acceptance = std::env::var_os(acceptance_storage::ROOT_ENV).is_some();
+    // Double-clicked `.nect`/`.json` files or `Nect.exe <project path>` arrive
+    // as ordinary command-line arguments.
+    let startup_open = single_instance::detect_open_path(rest);
+    let mut guard = None;
+    if !acceptance {
+        let exe = std::env::current_exe().unwrap_or_default();
+        match single_instance::acquire(&exe) {
+            single_instance::Role::Secondary => {
+                single_instance::notify_primary(&exe, startup_open.as_deref());
+                return;
+            }
+            single_instance::Role::Primary(primary) => guard = Some(primary),
+        }
+    }
+    if let Err(error) = run(startup_open, guard) {
         eprintln!("Nect SVG startup failed: {error}");
         std::process::exit(2);
     }

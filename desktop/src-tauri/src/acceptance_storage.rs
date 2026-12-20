@@ -1,4 +1,5 @@
 //! Opt-in disposable storage. Normal mode changes no directory or environment.
+use crate::fs_resilience::{persist_retry, read_retry};
 use std::{
     ffi::OsString,
     fs,
@@ -170,6 +171,17 @@ impl RunStorage {
         }
     }
 
+    /// True only for the opt-in isolated acceptance storage profile.
+    pub fn is_acceptance(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Root of the isolated acceptance run when active, otherwise `None`.
+    /// Ordinary mode keeps using `app_local_data_dir()`.
+    pub fn data_root(&self) -> Option<PathBuf> {
+        self.0.as_ref().map(|paths| paths.root.clone())
+    }
+
     fn document_path(&self, path: &Path, must_exist: bool) -> Result<PathBuf, String> {
         let Some(paths) = &self.0 else {
             return Ok(path.to_path_buf());
@@ -196,11 +208,15 @@ impl RunStorage {
 
     pub fn read_project(&self, path: &Path) -> Result<String, String> {
         let path = self.document_path(path, true)?;
-        let file = fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut text = String::new();
-        file.take(50_000_001)
-            .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
+        // Google Drive for Desktop can briefly hold the file during hydration
+        // or sync; retry only transient share violations, never bad data.
+        let text = read_retry(|| {
+            let file = fs::File::open(&path)?;
+            let mut text = String::new();
+            file.take(50_000_001).read_to_string(&mut text)?;
+            Ok(text)
+        })
+        .map_err(|e| e.to_string())?;
         if text.len() > 50_000_000 {
             return Err("Project exceeds 50 MB".into());
         }
@@ -312,25 +328,25 @@ impl RunStorage {
         staged.write_all(contents).map_err(|e| e.to_string())?;
         staged.as_file().sync_all().map_err(|e| e.to_string())?;
         self.document_path(&path, false)?;
-        staged.persist(&path).map_err(|e| e.to_string())?;
+        persist_retry(staged, &path)?;
         Ok(())
     }
 
     pub fn project_bytes_if_exists(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
         let path = self.document_path(path, false)?;
-        match fs::File::open(path) {
+        let bytes = read_retry(|| match fs::File::open(&path) {
             Ok(file) => {
                 let mut bytes = Vec::new();
-                file.take(50_000_001)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| e.to_string())?;
-                if bytes.len() > 50_000_000 {
-                    return Err("Project exceeds 50 MB".into());
-                }
+                file.take(50_000_001).read_to_end(&mut bytes)?;
                 Ok(Some(bytes))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(e),
+        })
+        .map_err(|e| e.to_string())?;
+        match bytes {
+            Some(bytes) if bytes.len() > 50_000_000 => Err("Project exceeds 50 MB".into()),
+            other => Ok(other),
         }
     }
 
@@ -356,7 +372,7 @@ impl RunStorage {
         staged.write_all(contents).map_err(|e| e.to_string())?;
         staged.as_file().sync_all().map_err(|e| e.to_string())?;
         check()?;
-        staged.persist(&path).map_err(|e| e.to_string())?;
+        persist_retry(staged, &path)?;
         if self.project_bytes_if_exists(&path)?.as_deref() != Some(contents) {
             return Err(
                 "File changed immediately after saving; verify destination before closing".into(),
@@ -699,5 +715,56 @@ mod tests {
         storage.write_bytes(&file, b"normal").unwrap();
         assert_eq!(storage.read_project(&file).unwrap(), "normal");
         assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn transient_share_violations_retry_checked_writes_and_reads_without_losing_data() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let fixture = tempfile::tempdir().unwrap();
+        let file = fixture.path().join("drive-synced.nect");
+        let storage = RunStorage::default();
+        storage
+            .write_project_checked(&file, b"{\"first\":1}", None)
+            .unwrap();
+        // Another process (for example Google Drive's sync client) briefly
+        // holds the destination without delete sharing.
+        let locked = file.clone();
+        let holder = std::thread::spawn(move || {
+            let handle = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&locked)
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            drop(handle);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        storage
+            .write_project_checked(&file, b"{\"second\":2}", Some(b"{\"first\":1}"))
+            .unwrap();
+        holder.join().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"{\"second\":2}");
+
+        let locked = file.clone();
+        let reader = std::thread::spawn(move || {
+            let handle = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&locked)
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(140));
+            drop(handle);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(storage.read_project(&file).unwrap(), "{\"second\":2}");
+        reader.join().unwrap();
+
+        // External modification detection is unchanged by retries.
+        fs::write(&file, b"external").unwrap();
+        assert!(storage
+            .write_project_checked(&file, b"ours", Some(b"{\"second\":2}"))
+            .is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"external");
     }
 }

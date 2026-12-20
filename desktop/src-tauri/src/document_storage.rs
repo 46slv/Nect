@@ -1,6 +1,11 @@
 //! Filesystem bindings only. No editable graph or Undo state lives here.
 use crate::acceptance_storage::RunStorage;
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use crate::project_library::{path_identity, plain_path, ProjectLibrary};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 #[derive(Default)]
 pub struct Documents(pub Mutex<Bindings>);
@@ -13,15 +18,49 @@ pub struct Bindings {
 pub struct CloseGuard(pub Mutex<Option<tauri::ipc::Channel<()>>>);
 
 impl Bindings {
-    fn bind(&mut self, path: PathBuf, contents: Vec<u8>) -> String {
+    pub fn bind(&mut self, path: PathBuf, contents: Vec<u8>) -> String {
         self.next += 1;
         let token = self.next.to_string();
         self.files.insert(token.clone(), (path, contents));
         token
     }
 
-    fn release(&mut self, token: &str) {
+    pub fn release(&mut self, token: &str) {
         self.files.remove(token);
+    }
+
+    #[allow(dead_code)]
+    pub fn bound_path(&self, token: &str) -> Option<&Path> {
+        self.files.get(token).map(|(path, _)| path.as_path())
+    }
+
+    pub fn has_path(&self, path: &Path) -> bool {
+        let identity = path_identity(path);
+        self.files
+            .values()
+            .any(|(bound, _)| path_identity(bound) == identity)
+    }
+
+    /// Follows an in-place rename so token saves keep writing the same file.
+    pub fn rebind_path(&mut self, old: &Path, new: &Path) -> usize {
+        let old_identity = path_identity(old);
+        let mut changed = 0;
+        for (bound, _) in self.files.values_mut() {
+            if path_identity(bound) == old_identity {
+                *bound = new.to_path_buf();
+                changed += 1;
+            }
+        }
+        changed
+    }
+
+    #[allow(dead_code)]
+    pub fn release_path(&mut self, path: &Path) -> usize {
+        let identity = path_identity(path);
+        let before = self.files.len();
+        self.files
+            .retain(|_, (bound, _)| path_identity(bound) != identity);
+        before - self.files.len()
     }
 }
 
@@ -39,21 +78,25 @@ pub fn open_project(
     window: tauri::WebviewWindow,
     storage: tauri::State<'_, RunStorage>,
     docs: tauri::State<'_, Documents>,
+    library: tauri::State<'_, ProjectLibrary>,
 ) -> Result<Option<(String, String, String)>, String> {
     let Some(path) = storage
         .dialog(&window)
-        .add_filter("Nect project", &["json"])
+        .add_filter("Nect project", &["nect", "json"])
         .pick_file()
     else {
         return Ok(None);
     };
     let contents = storage.read_project(&path)?;
+    let display = plain_path(&path);
     let token = docs
         .0
         .lock()
         .map_err(|_| "File binding unavailable")?
-        .bind(path.clone(), contents.as_bytes().to_vec());
-    Ok(Some((token, path.to_string_lossy().into_owned(), contents)))
+        .bind(display.clone(), contents.as_bytes().to_vec());
+    let display = display.to_string_lossy().into_owned();
+    let _ = library.record_recent(Path::new(&display));
+    Ok(Some((token, display, contents)))
 }
 
 #[tauri::command]
@@ -64,42 +107,57 @@ pub fn save_project(
     operation: u32,
     storage: tauri::State<'_, RunStorage>,
     docs: tauri::State<'_, Documents>,
+    library: tauri::State<'_, ProjectLibrary>,
 ) -> Result<Option<(String, String, u32)>, String> {
     if contents.len() > 50_000_000 {
         return Err("Document exceeds 50 MB".into());
     }
-    // Serializes host writes and binding updates, including Save As dialogs.
-    let mut bindings = docs.0.lock().map_err(|_| "File binding unavailable")?;
-    let (path, expected) = if let Some(token) = &token {
-        let (path, contents) = bindings
-            .files
-            .get(token)
-            .ok_or("Unknown file binding; use Save As")?;
-        (path.clone(), Some(contents.clone()))
+    // Ordinary mode opens Save As in the configured default project folder.
+    // Acceptance mode keeps its isolated documents directory untouched.
+    let default_directory = if storage.is_acceptance() {
+        None
     } else {
-        let Some(path) = storage
-            .dialog(&window)
-            .set_file_name("nect-project.json")
-            .add_filter("Nect project", &["json"])
-            .save_file()
-        else {
-            return Ok(None);
-        };
-        let expected = storage.project_bytes_if_exists(&path)?;
-        (path, expected)
+        library.default_location_dir()
     };
-    storage.write_project_checked(&path, contents.as_bytes(), expected.as_deref())?;
-    let display = path.to_string_lossy().into_owned();
-    let token = match token {
-        Some(token) => {
-            bindings
+    let saved = {
+        // Serializes host writes and binding updates, including Save As dialogs.
+        let mut bindings = docs.0.lock().map_err(|_| "File binding unavailable")?;
+        let (path, expected) = if let Some(token) = &token {
+            let (path, contents) = bindings
                 .files
-                .insert(token.clone(), (path, contents.into_bytes()));
-            token
-        }
-        None => bindings.bind(path, contents.into_bytes()),
+                .get(token)
+                .ok_or("Unknown file binding; use Save As")?;
+            (path.clone(), Some(contents.clone()))
+        } else {
+            let mut dialog = storage
+                .dialog(&window)
+                .set_file_name("nect-project.nect")
+                .add_filter("Nect project", &["nect", "json"]);
+            if let Some(directory) = &default_directory {
+                dialog = dialog.set_directory(directory);
+            }
+            let Some(path) = dialog.save_file() else {
+                return Ok(None);
+            };
+            let expected = storage.project_bytes_if_exists(&path)?;
+            (path, expected)
+        };
+        storage.write_project_checked(&path, contents.as_bytes(), expected.as_deref())?;
+        let display = plain_path(&path).to_string_lossy().into_owned();
+        let token = match token {
+            Some(token) => {
+                bindings.files.insert(
+                    token.clone(),
+                    (PathBuf::from(&display), contents.into_bytes()),
+                );
+                token
+            }
+            None => bindings.bind(PathBuf::from(&display), contents.into_bytes()),
+        };
+        (token, display, operation)
     };
-    Ok(Some((token, display, operation)))
+    let _ = library.record_recent(Path::new(&saved.1));
+    Ok(Some(saved))
 }
 
 #[tauri::command]
@@ -187,6 +245,41 @@ mod tests {
         bindings.release("unknown");
         assert_eq!(bindings.files.len(), 1);
         bindings.release(&current);
+        assert!(bindings.files.is_empty());
+    }
+
+    #[test]
+    fn rename_rebinds_open_tokens_and_release_path_matches_case_insensitively() {
+        let mut bindings = Bindings::default();
+        let first = bindings.bind(PathBuf::from(r"C:\Projects\One.nect"), b"one".to_vec());
+        let second = bindings.bind(
+            PathBuf::from(r"C:\Projects\Other\One.nect"),
+            b"other".to_vec(),
+        );
+        assert!(bindings.has_path(Path::new(r"c:\projects\one.NECT")));
+        assert_eq!(
+            bindings.bound_path(&first),
+            Some(Path::new(r"C:\Projects\One.nect"))
+        );
+        let renamed = PathBuf::from(r"C:\Projects\Renamed.nect");
+        assert_eq!(
+            bindings.rebind_path(Path::new(r"c:\projects\ONE.nect"), &renamed),
+            1
+        );
+        assert_eq!(bindings.bound_path(&first), Some(renamed.as_path()));
+        assert_eq!(
+            bindings.bound_path(&second),
+            Some(Path::new(r"C:\Projects\Other\One.nect"))
+        );
+        assert_eq!(
+            bindings.release_path(Path::new(r"C:\Projects\Other\One.NECT")),
+            1
+        );
+        assert!(!bindings.has_path(Path::new(r"C:\Projects\Other\One.nect")));
+        assert!(bindings.has_path(&renamed));
+        assert_eq!(bindings.bound_path(&second), None);
+        assert_eq!(bindings.bound_path(&first), Some(renamed.as_path()));
+        assert_eq!(bindings.release_path(&renamed), 1);
         assert!(bindings.files.is_empty());
     }
 }
