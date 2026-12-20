@@ -203,6 +203,60 @@ test('Duplicate in place is independent, undoable, selection-scoped and interrup
   );
 
   await t.test(
+    'Fill, Stroke, Fill+Stroke and Stroke+Fill routes duplicate in place with one Undo',
+    () => {
+      const paintDocument = (types) => {
+        const f = duplicationDocument('Rectangle'),
+          paints = types.map((type) => node(type));
+        for (const paint of paints) {
+          if (paint.type === 'Fill') paint.params.color.value = { hex: '#264653', alpha: 0.9 };
+          else {
+            paint.params.color.value = { hex: '#e76f51', alpha: 1 };
+            paint.params.width.value = 8;
+          }
+        }
+        f.layer.nodes = [f.generator, ...paints, f.output];
+        let source = f.generator.id;
+        for (const paint of paints) {
+          paint.params.path.source = source;
+          source = paint.id;
+        }
+        f.output.params.path.source = source;
+        return f;
+      };
+      for (const types of [['Fill'], ['Stroke'], ['Fill', 'Stroke'], ['Stroke', 'Fill']]) {
+        const f = paintDocument(types),
+          label = types.join(' -> ');
+        load(f.doc);
+        select(f.layer.id);
+        const before = saved(),
+          prior = ui();
+        assert.ok(duplicate(), label);
+        assert.equal(duplicate().disabled, false, label);
+        assert.equal($('.artwork-duplicate-status').textContent, '', label);
+        assert.equal($('.artwork-move-status').textContent, 'Drag artwork to move', label);
+        click('[data-duplicate-artwork]');
+        const after = saved(),
+          copy = win.nect.document.layers[2];
+        assert.equal(ui().past, prior.past + 1, label);
+        assert.equal(ui().activeLayer, copy.id, label);
+        assert.equal(ui().artworkTarget, copy.id, label);
+        assert.deepEqual(
+          copy.nodes
+            .filter((entry) => ['Fill', 'Stroke'].includes(entry.type))
+            .map((entry) => entry.type),
+          types,
+          label,
+        );
+        click('[data-action="undo"]');
+        assert.equal(saved(), before, label);
+        click('[data-action="redo"]');
+        assert.equal(saved(), after, label);
+      }
+    },
+  );
+
+  await t.test(
     'graph-node Duplicate stays graph-only and no artwork action exists in node or empty selection',
     () => {
       const f = duplicationDocument();
@@ -254,10 +308,10 @@ test('Duplicate in place is independent, undoable, selection-scoped and interrup
         (f) => f.layer.nodes.push(node('Null')),
         (f) => (f.fill.bypassed = true),
         (f) => {
-          const n = node('Stroke');
-          n.params.path.source = f.generator.id;
-          f.layer.nodes[2] = n;
-          f.output.params.path.source = n.id;
+          const extra = node('Fill');
+          extra.params.path.source = f.fill.id;
+          f.layer.nodes.push(extra);
+          f.output.params.path.source = extra.id;
         },
         (f) => {
           while (f.doc.layers.length < 100) f.doc.layers.push(blankLayer());

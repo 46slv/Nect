@@ -41,12 +41,13 @@ function localPathArea(value) {
 /**
  * Resolve a final artwork layer, never the currently selected graph node.
  *
- * Deliberately bounded to generator -> Fill -> Output, optionally with ONE
- * existing Transform immediately before Fill, direct Curve -> Fill -> Output,
- * or Image -> Image Output. Canvas may opt into a dedicated Transform after
- * Boolean A/B with two direct shapes and no external route consumers. Curve
- * moves are a batch of authored anchor Positions; their relative handles and
- * topology are never rewritten.
+ * Deliberately bounded to generator -> paint route -> Output, optionally with
+ * ONE existing Transform immediately before paint, direct Curve paint routes,
+ * or Image -> Image Output. The paint route is exactly one solid Fill, one
+ * Stroke, or one of each in either order. Canvas may opt into a dedicated
+ * Transform after Boolean A/B with two direct shapes and no external route
+ * consumers. Curve moves are a batch of authored anchor Positions; their
+ * relative handles and topology are never rewritten.
  * All non-path inputs in that capsule must be literal, so no reference/data
  * branch can turn a translation into a simultaneous size, pivot or paint edit.
  * Disconnected nodes do not choose the target and are never modified.
@@ -164,7 +165,7 @@ export function resolveArtworkMoveTarget(
     kind = 'image-position';
     route = [generator, output];
   } else {
-    if (last.type !== 'Fill') {
+    if (last.type !== 'Fill' && last.type !== 'Stroke') {
       if (
         ['Halftone', 'Ordered Dither', 'Line Screen', 'Error Diffusion Dither'].includes(last.type)
       )
@@ -174,17 +175,35 @@ export function resolveArtworkMoveTarget(
         );
       return unsupported(
         'unsupported-graph',
-        'Whole-artwork Move supports only one solid Fill before Output. Select a graph node to edit its settings.',
+        'Whole-artwork Move supports one solid Fill and one Stroke before Output. Select a graph node to edit its settings.',
       );
     }
-    generator = pathSource(last, 'PaintedPath');
-    if (!generator)
-      return unsupported('missing-source', 'The solid Fill needs a supported geometry source.');
-    if (gradients.has(generator.type))
-      return unsupported(
-        'artboard-gradient',
-        'Whole-artwork movement through an artboard-space gradient is not supported.',
-      );
+    // The paint capsule is exactly one solid Fill, one Stroke, or both in
+    // either order. Follow each named PaintedPath socket upstream.
+    const downstream = [];
+    let cursor = last;
+    while (cursor && (cursor.type === 'Fill' || cursor.type === 'Stroke')) {
+      if (downstream.some((paint) => paint.type === cursor.type))
+        return unsupported(
+          'unsupported-graph',
+          'Whole-artwork Move supports one solid Fill and one Stroke before Output. Select a graph node to edit its settings.',
+        );
+      downstream.push(cursor);
+      const upstream = pathSource(cursor, 'PaintedPath');
+      if (!upstream)
+        return unsupported(
+          'missing-source',
+          `The solid ${cursor.type} needs a supported geometry source.`,
+        );
+      if (gradients.has(upstream.type))
+        return unsupported(
+          'artboard-gradient',
+          'Whole-artwork movement through an artboard-space gradient is not supported.',
+        );
+      cursor = upstream;
+    }
+    const paints = downstream.reverse();
+    generator = cursor;
     if (generator.type === 'Transform') {
       transform = generator;
       generator = pathSource(transform, 'Path');
@@ -200,7 +219,7 @@ export function resolveArtworkMoveTarget(
       target = transform;
       parameter = transform.params.position ? 'position' : 'offset';
       kind = 'terminal-transform-offset';
-      route = [a, b, generator, transform, last, output];
+      route = [a, b, generator, transform, ...paints, output];
       canvasOnly = true;
     } else {
       if (
@@ -231,7 +250,9 @@ export function resolveArtworkMoveTarget(
           : ['Curve', 'Multi Path'].includes(generator.type)
             ? 'curve-point-positions'
             : 'shape-center';
-      route = transform ? [generator, transform, last, output] : [generator, last, output];
+      route = transform
+        ? [generator, transform, ...paints, output]
+        : [generator, ...paints, output];
     }
   }
 
@@ -361,14 +382,20 @@ export function resolveArtworkMoveTarget(
   }
 
   if (canvasOnly) {
-    const [a, b, boolean, moving, fill, out] = route;
-    const allowed = [
-      { source: a.id, nodeId: boolean.id, key: 'a' },
-      { source: b.id, nodeId: boolean.id, key: 'b' },
-      { source: boolean.id, nodeId: moving.id, key: 'path' },
-      { source: moving.id, nodeId: fill.id, key: 'path' },
-      { source: fill.id, nodeId: out.id, key: 'path' },
-    ];
+    const [a, b, boolean, moving, ...tail] = route,
+      out = tail.at(-1),
+      paints = tail.slice(0, -1),
+      allowed = [
+        { source: a.id, nodeId: boolean.id, key: 'a' },
+        { source: b.id, nodeId: boolean.id, key: 'b' },
+        { source: boolean.id, nodeId: moving.id, key: 'path' },
+        ...paints.map((paint, index) => ({
+          source: index === 0 ? moving.id : paints[index - 1].id,
+          nodeId: paint.id,
+          key: 'path',
+        })),
+        { source: paints.at(-1).id, nodeId: out.id, key: 'path' },
+      ];
     if (
       hasExternalArtworkMoveConsumer(
         doc,
@@ -410,8 +437,10 @@ export function resolveArtworkMoveTarget(
       return unsupported('empty-output', 'The final artwork has no nonzero area.');
     if (canvasOnly && !(localPathArea(value) > 0))
       return unsupported('empty-output', 'The final artwork has no nonzero area.');
-    if (!['image', 'painted-group'].includes(value.kind) && (!value.fill || value.fill.alpha <= 0))
-      return unsupported('empty-output', 'The final artwork has no visible solid Fill.');
+    const visibleFill = value.fill && value.fill.alpha > 0,
+      visibleStroke = value.stroke && value.stroke.alpha > 0 && value.stroke.width > 0;
+    if (!['image', 'painted-group'].includes(value.kind) && !visibleFill && !visibleStroke)
+      return unsupported('empty-output', 'The final artwork has no visible solid Fill or Stroke.');
   } catch (error) {
     return unsupported('unavailable-output', error.message || 'The final artwork is unavailable.');
   }

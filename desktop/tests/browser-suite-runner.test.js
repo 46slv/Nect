@@ -191,9 +191,10 @@ test('browser runner preserves all 55 original scripts, arguments, order, and CS
     'tests/tangent-path.e2e.js',
     'tests/text-ime-missing-glyph.e2e.js',
     'tests/project-manager.e2e.js',
+    'tests/artwork-quick-controls.e2e.js',
   ]);
-  assert.equal(browserTestFiles.length, 150);
-  assert.equal(new Set(browserTestFiles).size, 150);
+  assert.equal(browserTestFiles.length, 151);
+  assert.equal(new Set(browserTestFiles).size, 151);
   assert.ok(Object.isFrozen(browserTestFiles));
   const workflow = await readFile(
     new URL('../../.github/workflows/verify-windows.yml', import.meta.url),

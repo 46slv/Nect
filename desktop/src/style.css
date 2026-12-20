@@ -2213,6 +2213,23 @@ input[data-scrub-step].scrubbing {
 .artwork-duplicate-status:empty {
   display: none;
 }
+.artwork-quick-properties {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 2px;
+}
+.artwork-quick-section h4 {
+  margin: 10px 0 1px;
+  font-size: 12px;
+  color: #47545f;
+}
+.artwork-quick-properties .field[data-type] {
+  padding: 5px 0;
+}
+.artwork-quick-reason {
+  margin: 8px 0 6px;
+  overflow-wrap: anywhere;
+}
 .control-help {
   margin-top: 10px;
   color: var(--muted);
