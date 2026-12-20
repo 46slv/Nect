@@ -67,6 +67,111 @@ export async function writeProject({ contents, binding, operation }) {
   return { token: result[0], path: result[1] };
 }
 
+const emptyFileAssociation = () => ({
+  registered: false,
+  registeredCommand: null,
+  currentExe: '',
+  matchesCurrentExe: false,
+});
+const emptyLibraryState = () => ({
+  defaultLocationId: null,
+  locations: [],
+  recentFiles: [],
+  fileAssociation: emptyFileAssociation(),
+  startupOpenPath: null,
+});
+// Wave 1 project-library IPC. Desktop only; browser fallbacks stay inert.
+export async function getProjectLibraryState() {
+  if (!desktop) return emptyLibraryState();
+  return invoke('get_project_library_state').catch(nativeError);
+}
+export async function pickAndAddProjectLocation() {
+  if (!desktop) return null;
+  return invoke('pick_and_add_project_location').catch(nativeError);
+}
+export async function setDefaultProjectLocation(id) {
+  if (!desktop) return false;
+  await invoke('set_default_project_location', { id }).catch(nativeError);
+  return true;
+}
+export async function renameProjectLocation(id, name) {
+  if (!desktop) return null;
+  return invoke('rename_project_location', { id, name }).catch(nativeError);
+}
+export async function removeProjectLocation(id) {
+  if (!desktop) return false;
+  await invoke('remove_project_location', { id }).catch(nativeError);
+  return true;
+}
+export async function listLibraryEntries(locationId, subpath = '') {
+  if (!desktop) return { folders: [], files: [] };
+  return invoke('list_library_entries', { locationId, subpath }).catch(nativeError);
+}
+export async function createLibraryFolder(locationId, subpath, folderName) {
+  if (!desktop) return null;
+  return invoke('create_library_folder', { locationId, subpath, folderName }).catch(nativeError);
+}
+export async function createProjectInLibrary({
+  locationId = null,
+  subpath = '',
+  projectName,
+  contents,
+}) {
+  if (!desktop) return null;
+  const result = await invoke('create_project_in_library', {
+    locationId,
+    subpath,
+    projectName,
+    contents,
+  }).catch(nativeError);
+  return result && { binding: { token: result[0], path: result[1] }, path: result[1] };
+}
+export async function openProjectFromPath(path) {
+  if (!desktop) return null;
+  const result = await invoke('open_project_from_path', { path }).catch(nativeError);
+  return result && { binding: { token: result[0], path: result[1] }, contents: result[2] };
+}
+export async function consumeStartupOpenFile() {
+  if (!desktop) return null;
+  return invoke('consume_startup_open_file').catch(nativeError);
+}
+export async function renameLibraryProject(path, newName) {
+  if (!desktop) return null;
+  return invoke('rename_library_project', { path, newName }).catch(nativeError);
+}
+export async function duplicateLibraryProject(path) {
+  if (!desktop) return null;
+  return invoke('duplicate_library_project', { path }).catch(nativeError);
+}
+export async function deleteLibraryProject(path) {
+  if (!desktop) return false;
+  await invoke('delete_library_project', { path }).catch(nativeError);
+  return true;
+}
+export async function revealInExplorer(path) {
+  if (!desktop) return false;
+  await invoke('reveal_in_explorer', { path }).catch(nativeError);
+  return true;
+}
+export async function saveProjectThumbnail(path, svgMarkup) {
+  if (!desktop) return false;
+  await invoke('save_project_thumbnail', { path, svgMarkup }).catch(nativeError);
+  return true;
+}
+export async function getNectFileAssociationStatus() {
+  if (!desktop) return emptyFileAssociation();
+  return invoke('get_nect_file_association_status').catch(nativeError);
+}
+export async function registerNectFileAssociation() {
+  if (!desktop) return null;
+  return invoke('register_nect_file_association').catch(nativeError);
+}
+export async function unregisterNectFileAssociation() {
+  if (!desktop) return null;
+  return invoke('unregister_nect_file_association').catch(nativeError);
+}
+export const NECT_OPEN_FILE_EVENT = 'nect://open-file';
+
 export async function chooseUnsaved(action) {
   if (desktop) return invoke('choose_unsaved', { action });
   return new Promise((resolve) => {
