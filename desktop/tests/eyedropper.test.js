@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blankDocument, connect, evaluate, node } from '../src/core.js';
 import { appendArtwork } from '../src/artwork-creation.js';
-import { resolveEyedropperTarget, sampleArtworkPaint } from '../src/eyedropper.js';
+import {
+  formatEyedropperPick,
+  resolveEyedropperTarget,
+  sampleArtworkPaint,
+} from '../src/eyedropper.js';
 
 function artworkDocument(type = 'Rectangle', { fill = '#e06a4b', alpha = 1 } = {}) {
   const doc = blankDocument();
@@ -52,6 +56,26 @@ test('sampleArtworkPaint extracts solid fill and stroke colors, including alpha'
   assert.equal(direct.ok, true);
   assert.equal(direct.hex, '#f4a261');
   assert.equal(direct.alpha, 0.25);
+});
+
+test('formatEyedropperPick keeps opaque picks simple and shows opacity for alpha below 1', () => {
+  assert.equal(formatEyedropperPick('fill', { hex: '#e06a4b', alpha: 1 }), 'Picked fill #e06a4b');
+  assert.equal(
+    formatEyedropperPick('stroke', { hex: '#1e2d3b', alpha: 1 }),
+    'Picked stroke #1e2d3b',
+  );
+  assert.equal(
+    formatEyedropperPick('fill', { hex: '#e06a4b', alpha: 0.6 }),
+    'Picked fill #e06a4b · 60%',
+  );
+  assert.equal(
+    formatEyedropperPick('stroke', { hex: '#1e2d3b', alpha: 0.25 }),
+    'Picked stroke #1e2d3b · 25%',
+  );
+  assert.equal(
+    formatEyedropperPick('fill', { hex: '#e06a4b', alpha: 0 }),
+    'Picked fill #e06a4b · 0%',
+  );
 });
 
 test('gradient, image, composite group, missing paint and invalid input are rejected explicitly', () => {

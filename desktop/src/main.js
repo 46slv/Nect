@@ -886,7 +886,7 @@ import {
 } from './artwork-creation.js';
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
 import { resolveArtworkQuickControls } from './artwork-quick-controls.js';
-import { resolveEyedropperTarget, sampleArtworkPaint } from './eyedropper.js';
+import { formatEyedropperPick, resolveEyedropperTarget, sampleArtworkPaint } from './eyedropper.js';
 import { artworkAlignments } from './artwork-alignment.js';
 import { artworkDistributions } from './artwork-distribution.js';
 import { artworkGapDistributions } from './artwork-gap-distribution.js';
@@ -6858,7 +6858,7 @@ function pickEyedropper(event) {
       key: target.key,
       value: { hex: sample.hex, alpha: sample.alpha },
     },
-    `Picked ${mode} ${sample.hex}`,
+    formatEyedropperPick(mode, sample),
   );
   focusStage();
   return !!result;

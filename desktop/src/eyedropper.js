@@ -75,6 +75,14 @@ export function sampleArtworkPaint(evaluatedPath, { mode } = {}) {
   return { ok: true, mode, ...sampled.color, color: sampled.color };
 }
 
+/** Format the one-line status message for a successful Eyedropper pick. */
+export function formatEyedropperPick(mode, { hex, alpha }) {
+  const label = mode === 'fill' ? 'fill' : 'stroke';
+  return alpha < 1
+    ? `Picked ${label} ${hex} · ${Math.round(alpha * 100)}%`
+    : `Picked ${label} ${hex}`;
+}
+
 /**
  * Resolve the editable Fill or Stroke color node of one selected artwork layer.
  *

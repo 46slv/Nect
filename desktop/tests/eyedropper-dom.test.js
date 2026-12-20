@@ -18,7 +18,7 @@ function addStroke(layer, { color, alpha = 1, width = 8 }) {
   return stroke;
 }
 
-function eyedropperDocument() {
+function eyedropperDocument({ paletteAlpha = 1, paletteStrokeAlpha = 1 } = {}) {
   const doc = blankDocument();
   doc.width = 960;
   doc.height = 540;
@@ -27,8 +27,12 @@ function eyedropperDocument() {
   const palette = appendArtwork(doc, 'Rectangle', { at: [190, 170], name: 'Palette coral' });
   const paletteLayer = doc.layers.find((entry) => entry.id === palette.layerId);
   paletteLayer.nodes[0].params.size.value = [160, 110];
-  paletteLayer.nodes[1].params.color.value = { hex: '#e06a4b', alpha: 1 };
-  const paletteStroke = addStroke(paletteLayer, { color: '#1e2d3b', alpha: 1, width: 8 });
+  paletteLayer.nodes[1].params.color.value = { hex: '#e06a4b', alpha: paletteAlpha };
+  const paletteStroke = addStroke(paletteLayer, {
+    color: '#1e2d3b',
+    alpha: paletteStrokeAlpha,
+    width: 8,
+  });
 
   const target = appendArtwork(doc, 'Rectangle', { at: [620, 270], name: 'Target card' });
   const targetLayer = doc.layers.find((entry) => entry.id === target.layerId);
@@ -428,6 +432,29 @@ test('Eyedropper shortcut, Escape, guards and pure sampling apply in the editor 
       ]);
     },
   );
+
+  await t.test('semi-transparent picks show opacity in status and transfer alpha', async () => {
+    const fixture = eyedropperDocument({ paletteAlpha: 0.6, paletteStrokeAlpha: 0.4 });
+    load(fixture.doc);
+    await selectLayer(fixture.target.layerId);
+    $('.canvas-stage').focus();
+    key($('.canvas-stage'), 'i');
+    const start = ui();
+
+    fire(shape(fixture.palette.layerId));
+    assert.equal(status(), 'Picked fill #e06a4b · 60%');
+    assert.equal(statusError(), false);
+    assert.deepEqual(fillValue(fixture), { hex: '#e06a4b', alpha: 0.6 });
+    assert.equal(ui().tool, 'eyedropper');
+    assert.equal(ui().past, start.past + 1);
+
+    fire(shape(fixture.palette.layerId), { shiftKey: true });
+    assert.equal(status(), 'Picked stroke #1e2d3b · 40%');
+    assert.equal(statusError(), false);
+    assert.deepEqual(strokeValue(fixture), { hex: '#1e2d3b', alpha: 0.4 });
+    assert.equal(ui().tool, 'eyedropper');
+    assert.equal(ui().past, start.past + 2);
+  });
 
   await win.happyDOM.close();
 });
