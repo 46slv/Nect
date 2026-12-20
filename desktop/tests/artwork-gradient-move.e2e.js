@@ -43,9 +43,9 @@ const settle = (ms = 100) => page.waitForTimeout(ms),
         for (let x = box.x + step; x < box.x + box.width; x += step)
           candidates.push([Math.hypot(x - cx, y - cy), x, y]);
       candidates.sort((a, b) => a[0] - b[0]);
-      for (const [, x, y] of candidates)
+      for (const [, x, y] of candidates) {
         if (
-          [
+          ![
             [0, 0],
             [1, 0],
             [-1, 0],
@@ -53,7 +53,20 @@ const settle = (ms = 100) => page.waitForTimeout(ms),
             [0, -1],
           ].every(([dx, dy]) => path.isPointInFill(new DOMPoint(x + dx, y + dy)))
         )
-          return [x, y];
+          continue;
+        // Gradient canvas handles now own their visible hit targets; drag the
+        // artwork from another interior point so the move gesture is exercised.
+        const ctm = path.ownerSVGElement?.getScreenCTM?.(),
+          screen = ctm ? new DOMPoint(x, y).matrixTransform(ctm) : null;
+        if (
+          screen &&
+          document
+            .elementsFromPoint(screen.x, screen.y)
+            .some((element) => element.closest?.('[data-gradient-handle]'))
+        )
+          continue;
+        return [x, y];
+      }
       throw Error(`Expected a filled gradient artwork interior for ${layerId}`);
     }),
   selectOnCanvas = async (layerId) => {
