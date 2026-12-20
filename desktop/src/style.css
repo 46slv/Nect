@@ -2120,16 +2120,16 @@ input[data-scrub-step].scrubbing {
 .graph-scroll.panning * {
   cursor: grabbing;
 }
-.canvas-stage[data-active-tool='eyedropper'],
-.canvas-stage[data-active-tool='eyedropper'] .shape {
+.canvas-stage.eyedropper-active,
+.canvas-stage.eyedropper-active .shape {
   cursor: crosshair;
 }
-.canvas-stage[data-active-tool='eyedropper'].pan-ready,
-.canvas-stage[data-active-tool='eyedropper'].pan-ready * {
+.canvas-stage.eyedropper-active.pan-ready,
+.canvas-stage.eyedropper-active.pan-ready * {
   cursor: grab;
 }
-.canvas-stage[data-active-tool='eyedropper'].panning,
-.canvas-stage[data-active-tool='eyedropper'].panning * {
+.canvas-stage.eyedropper-active.panning,
+.canvas-stage.eyedropper-active.panning * {
   cursor: grabbing;
 }
 

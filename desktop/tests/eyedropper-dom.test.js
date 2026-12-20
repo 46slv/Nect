@@ -119,7 +119,7 @@ test('Eyedropper shortcut, Escape, guards and pure sampling apply in the editor 
     );
   source = resolveMainRelativeImports(source);
   source +=
-    '\nwindow.eyeUI = () => ({ tool, activeLayer, artworkTarget, artworkSelection: [...artworkSelection], selected, past: history.past.length, future: history.future.length, draft: !!penDraft, message, error, revision: session.state.expectedRevision }); window.eyeRender = () => render(); window.eyeActiveTool = () => document.querySelector(".canvas-stage")?.dataset.activeTool;';
+    '\nwindow.eyeUI = () => ({ tool, activeLayer, artworkTarget, artworkSelection: [...artworkSelection], selected, past: history.past.length, future: history.future.length, draft: !!penDraft, message, error, revision: session.state.expectedRevision }); window.eyeRender = () => render(); window.eyeActiveTool = () => document.querySelector(".canvas-stage")?.classList.contains("eyedropper-active") ? "eyedropper" : "select";';
   await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   flush();
 
