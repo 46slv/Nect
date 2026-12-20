@@ -1,8 +1,10 @@
 import { outputType, socketCompatible } from './core.js';
+import { gradientCoordinateKeys, isGradientFill, finitePoint } from './artwork-gradient.js';
 
 // Pure Inspector projection: resolve the one visible artwork route whose
-// dimensions, Fill and Stroke are safely editable through the existing field()
-// controls. It never writes, normalizes, evaluates or allocates document state.
+// dimensions, Fill / Gradient and Stroke are safely editable through the
+// existing field() controls. It never writes, normalizes, evaluates or
+// allocates document state.
 
 const GEOMETRY = Object.freeze({
   Rectangle: [{ key: 'size', label: 'Width × height', axes: ['width', 'height'] }],
@@ -31,11 +33,27 @@ const TRANSFORM_FIELDS = Object.freeze([
   { key: 'scale', label: 'Scale (%)' },
 ]);
 
-const GRADIENTS = new Set([
-  'Linear Gradient Fill',
-  'Radial Gradient Fill',
-  'Angular Gradient Fill',
-]);
+const GRADIENT_FIELDS = Object.freeze({
+  'Linear Gradient Fill': [
+    { key: 'startColor', label: 'Start color' },
+    { key: 'endColor', label: 'End color' },
+  ],
+  'Radial Gradient Fill': [
+    { key: 'startColor', label: 'Start color' },
+    { key: 'endColor', label: 'End color' },
+    { key: 'radius', label: 'Radius' },
+  ],
+  'Angular Gradient Fill': [
+    { key: 'startColor', label: 'Start color' },
+    { key: 'color1', label: 'Color 1' },
+    { key: 'position1', label: 'Position 1' },
+    { key: 'color2', label: 'Color 2' },
+    { key: 'position2', label: 'Position 2' },
+    { key: 'endColor', label: 'End color' },
+    { key: 'angle', label: 'Angle' },
+    { key: 'clockwise', label: 'Clockwise' },
+  ],
+});
 
 const unsupported = (code, reason, focusNodeId) => ({
   supported: false,
@@ -45,7 +63,7 @@ const unsupported = (code, reason, focusNodeId) => ({
 });
 
 function unsupportedNode(node) {
-  if (GRADIENTS.has(node.type))
+  if (isGradientFill(node))
     return unsupported(
       'gradient-fill',
       'Gradient Fill is not supported in Quick Properties.',
@@ -77,17 +95,52 @@ const field = (nodeId, descriptor) => ({
   ...(descriptor.axes ? { axisLabels: [...descriptor.axes] } : {}),
 });
 
+// Quick Properties keeps the gradient's artboard coordinates literal. A
+// connected, expression-driven or locked coordinate would make moving the
+// artwork unsafe, so hand the user to the exact graph node instead.
+function gradientCoordinateProblem(node, key) {
+  const q = node.params?.[key];
+  if (!q || q.type !== 'Vector2' || !finitePoint(q.value))
+    return unsupported(
+      'invalid-parameters',
+      `The ${node.type} ${key} coordinate must be a finite Vector2.`,
+      node.id,
+    );
+  if (q.locked !== false)
+    return unsupported(
+      'locked-gradient',
+      `The ${node.type} ${key} coordinate is locked. Unlock it in the graph to edit this artwork.`,
+      node.id,
+    );
+  if (q.source !== undefined || q.sourcePort !== undefined)
+    return unsupported(
+      'driven-gradient',
+      `The ${node.type} ${key} coordinate is connected to a source. Edit it in the graph.`,
+      node.id,
+    );
+  if (q.expression !== '')
+    return unsupported(
+      'expression-gradient',
+      `The ${node.type} ${key} coordinate has an expression. Edit it in the graph.`,
+      node.id,
+    );
+  return null;
+}
+
 /**
  * Resolve Quick Properties for a single selected artwork layer.
  *
  * Supported routes are linear:
  *   generator -> [one Transform] -> {Fill and/or Stroke} -> Output
+ *   generator -> [one Transform] -> [Fill] -> one Gradient Fill -> [Stroke] -> Output
  * where generator is Rectangle, Ellipse, Circle, Polygon, Star, Text, Curve or
  * Multi Path. Disconnected extra nodes do not affect this route. Locked,
- * hidden, guide or bypassed routes and gradient, repeater, mask, Boolean,
- * multi-branch or multi-paint stacks return a one-line reason and the node to
- * focus instead. Individual driven/expression/locked parameters stay on the
- * route and are rendered read-only by the existing field() safety contract.
+ * hidden, guide or bypassed routes and repeater, mask, Boolean, multi-branch
+ * or multi-paint stacks return a one-line reason and the node to focus
+ * instead. Gradient coordinates that are connected, expression-driven or
+ * locked are also handed to the graph. Individual driven/expression/locked
+ * paint parameters stay on the route and are rendered read-only by the
+ * existing field() safety contract.
  */
 export function resolveArtworkQuickControls(layer) {
   if (!layer || typeof layer !== 'object' || typeof layer.id !== 'string')
@@ -140,7 +193,7 @@ export function resolveArtworkQuickControls(layer) {
 
   const paints = [];
   let node = first;
-  while (node && (node.type === 'Fill' || node.type === 'Stroke')) {
+  while (node && (node.type === 'Fill' || node.type === 'Stroke' || isGradientFill(node))) {
     if (node.locked === true)
       return unsupported(
         'locked-node',
@@ -153,10 +206,22 @@ export function resolveArtworkQuickControls(layer) {
         `Restore the bypassed ${node.type} node to edit this artwork.`,
         node.id,
       );
-    if (paints.some((paint) => paint.type === node.type))
+    if (node.type === 'Fill' && paints.some((paint) => paint.type === 'Fill'))
       return unsupported(
         paints.length >= 1 ? 'paint-stack' : 'unsupported-route',
-        `Multiple ${node.type} nodes are not supported in Quick Properties.`,
+        'Multiple Fill nodes are not supported in Quick Properties.',
+        node.id,
+      );
+    if (node.type === 'Stroke' && paints.some((paint) => paint.type === 'Stroke'))
+      return unsupported(
+        paints.length >= 1 ? 'paint-stack' : 'unsupported-route',
+        'Multiple Stroke nodes are not supported in Quick Properties.',
+        node.id,
+      );
+    if (isGradientFill(node) && paints.some(isGradientFill))
+      return unsupported(
+        paints.length >= 1 ? 'paint-stack' : 'unsupported-route',
+        'Multiple Gradient Fill nodes are not supported in Quick Properties.',
         node.id,
       );
     paints.push(node);
@@ -174,6 +239,26 @@ export function resolveArtworkQuickControls(layer) {
     const geometry = node;
     if (!Object.hasOwn(GEOMETRY, geometry.type)) return unsupportedNode(geometry);
     return unsupported('missing-paint', 'Connect a Fill or Stroke before Output.', geometry.id);
+  }
+
+  const orderedPaints = [...paints].reverse();
+  const gradient = orderedPaints.find(isGradientFill) || null;
+  const pattern = orderedPaints
+    .map((paint) => (isGradientFill(paint) ? 'Gradient' : paint.type))
+    .join('>');
+  if (gradient) {
+    if (!['Gradient', 'Fill>Gradient', 'Gradient>Stroke', 'Fill>Gradient>Stroke'].includes(pattern))
+      return unsupported(
+        'gradient-route',
+        'Quick Properties supports one Fill before one Gradient Fill and one Stroke after it.',
+        gradient.id,
+      );
+  } else if (!['Fill', 'Stroke', 'Fill>Stroke', 'Stroke>Fill'].includes(pattern)) {
+    return unsupported(
+      'unsupported-route',
+      'Connect a Fill or Stroke to the final Output.',
+      orderedPaints[0]?.id || first.id,
+    );
   }
 
   let transform = null;
@@ -260,7 +345,22 @@ export function resolveArtworkQuickControls(layer) {
       );
   }
 
-  const fill = paints.find((paint) => paint.type === 'Fill') || null;
+  let gradientFields = [];
+  if (gradient) {
+    for (const key of gradientCoordinateKeys(gradient.type)) {
+      const problem = gradientCoordinateProblem(gradient, key);
+      if (problem) return problem;
+    }
+    gradientFields = fields(gradient, GRADIENT_FIELDS[gradient.type]);
+    if (!gradientFields)
+      return unsupported(
+        'invalid-parameters',
+        `The ${gradient.type} parameters are unavailable.`,
+        gradient.id,
+      );
+  }
+
+  const fill = gradient ? null : paints.find((paint) => paint.type === 'Fill') || null;
   const stroke = paints.find((paint) => paint.type === 'Stroke') || null;
   const paintFields = (paint, descriptors) => {
     if (!paint) return null;
@@ -281,7 +381,6 @@ export function resolveArtworkQuickControls(layer) {
   ]);
   if (strokeFields && !Array.isArray(strokeFields)) return strokeFields;
 
-  const orderedPaints = [...paints].reverse();
   return {
     supported: true,
     layerId: layer.id,
@@ -292,6 +391,9 @@ export function resolveArtworkQuickControls(layer) {
     geometry,
     transform: transform ? { nodeId: transform.id, fields: transformFields } : null,
     fill: fill ? { nodeId: fill.id, fields: fillFields } : null,
+    gradient: gradient
+      ? { nodeId: gradient.id, type: gradient.type, fields: gradientFields }
+      : null,
     stroke: stroke ? { nodeId: stroke.id, fields: strokeFields, style: true } : null,
   };
 }

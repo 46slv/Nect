@@ -2166,6 +2166,7 @@ function sameArtworkMove(target, expected) {
     target?.nodeId === expected.nodeId &&
     target?.parameter === expected.parameter &&
     target?.outputNodeId === expected.outputNodeId &&
+    JSON.stringify(target?.gradient) === JSON.stringify(expected.gradient) &&
     (target.kind !== 'curve-point-positions' ||
       (JSON.stringify(target.pointIds) === JSON.stringify(expected.pointIds) &&
         JSON.stringify(target.closed) === JSON.stringify(expected.closed))) &&
@@ -6911,12 +6912,26 @@ function artworkQuickField(layer, descriptor) {
     axisLabels: descriptor.axisLabels,
   });
 }
-function artworkQuickControlsMarkup(layer) {
+// The Inspector already states why whole-artwork Move is unavailable. When the
+// Quick Properties fallback repeats the same cause, keep only the graph action
+// visible instead of printing the same reason twice.
+function sameArtworkBlockCause(moveReason, quickReason) {
+  if (typeof moveReason !== 'string' || typeof quickReason !== 'string') return false;
+  const cause = (reason) => reason.split('. ')[0].trim();
+  return cause(moveReason) !== '' && cause(moveReason) === cause(quickReason);
+}
+function artworkQuickControlsMarkup(layer, move) {
   if (activeLayer !== layer.id || artworkTarget !== layer.id || artworkSelection.size !== 1)
     return '';
   const quick = resolveArtworkQuickControls(layer);
-  if (!quick.supported)
-    return `<section class="artwork-quick-properties" data-quick-controls="unsupported" data-quick-layer="${esc(layer.id)}" aria-label="Quick properties"><p class="artwork-quick-reason">${esc(quick.reason)}</p>${quick.focusNodeId ? `<button type="button" class="mini" data-select-artwork-node="${esc(quick.focusNodeId)}" data-quick-layer="${esc(layer.id)}">Select node in graph</button>` : ''}</section>`;
+  if (!quick.supported) {
+    const duplicateReason =
+        !!move && !move.supported && sameArtworkBlockCause(move.reason, quick.reason),
+      action = quick.focusNodeId
+        ? `<button type="button" class="mini" data-select-artwork-node="${esc(quick.focusNodeId)}" data-quick-layer="${esc(layer.id)}" title="${esc(quick.reason)}">Select node in graph</button>`
+        : '';
+    return `<section class="artwork-quick-properties" data-quick-controls="unsupported" data-quick-layer="${esc(layer.id)}" aria-label="Quick properties"><p class="artwork-quick-reason"${duplicateReason ? ' hidden' : ''}>${esc(quick.reason)}</p>${action}</section>`;
+  }
   const geometry = [...quick.geometry, ...(quick.transform?.fields || [])],
     sections = [];
   if (geometry.length)
@@ -6926,6 +6941,10 @@ function artworkQuickControlsMarkup(layer) {
   if (quick.fill)
     sections.push(
       `<section class="artwork-quick-section" data-quick-section="fill"><h4>Fill</h4>${quick.fill.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
+    );
+  if (quick.gradient)
+    sections.push(
+      `<section class="artwork-quick-section" data-quick-section="gradient" data-quick-gradient-type="${esc(quick.gradient.type)}"><h4>Gradient</h4>${quick.gradient.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
     );
   if (quick.stroke) {
     const stroke = layer.nodes.find((candidate) => candidate.id === quick.stroke.nodeId);
@@ -6960,7 +6979,7 @@ function inspectorMarkup(n, l, result, results, move, duplication) {
           .map(([k, q]) => field(n, k, q, true))
           .join('')}`
       : artworkTarget
-        ? `<h3>Artwork · ${artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name)}</h3><button data-duplicate-artwork="${esc(l.id)}" ${!duplication.supported || deletionBusy() ? 'disabled' : ''} title="${esc(duplication.supported ? 'Create independent copies immediately above each source at the same coordinates (one Undo)' : duplication.reason)}">Duplicate in place</button><p class="artwork-duplicate-status"${sharedEligibility ? ' hidden' : ''}>${esc(duplication.supported ? '' : duplication.reason)}</p>${artworkSelection.size > 1 ? `<p class="artwork-active">Active layer ${esc(l.name)}</p>` : ''}<p class="artwork-move-status">${esc(move.supported ? 'Drag artwork to move' : move.reason)}</p>${artworkQuickControlsMarkup(l)}`
+        ? `<h3>Artwork · ${artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name)}</h3><button data-duplicate-artwork="${esc(l.id)}" ${!duplication.supported || deletionBusy() ? 'disabled' : ''} title="${esc(duplication.supported ? 'Create independent copies immediately above each source at the same coordinates (one Undo)' : duplication.reason)}">Duplicate in place</button><p class="artwork-duplicate-status"${sharedEligibility ? ' hidden' : ''}>${esc(duplication.supported ? '' : duplication.reason)}</p>${artworkSelection.size > 1 ? `<p class="artwork-active">Active layer ${esc(l.name)}</p>` : ''}<p class="artwork-move-status">${esc(move.supported ? 'Drag artwork to move' : move.reason)}</p>${artworkQuickControlsMarkup(l, move)}`
         : hasEmptyOutput(l)
           ? '<h3>Empty composition</h3>'
           : '<p>Select artwork or a graph node.</p>'

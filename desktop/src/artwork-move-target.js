@@ -1,4 +1,5 @@
 import { transformExtensions, transformValues } from './transform-affine.js';
+import { gradientCoordinateKeys, isGradientFill } from './artwork-gradient.js';
 import {
   definitions,
   evaluate,
@@ -10,11 +11,6 @@ import {
 } from './core.js';
 
 const shapes = new Set(['Circle', 'Ellipse', 'Rectangle', 'Polygon', 'Star']);
-const gradients = new Set([
-  'Linear Gradient Fill',
-  'Radial Gradient Fill',
-  'Angular Gradient Fill',
-]);
 // Movement-only budget: larger authored Curves remain intact and source-editable.
 export const CURVE_ARTWORK_MOVE_POINT_LIMIT = 128;
 const finitePoint = (value) =>
@@ -44,25 +40,35 @@ function localPathArea(value) {
  * Deliberately bounded to generator -> paint route -> Output, optionally with
  * ONE existing Transform immediately before paint, direct Curve paint routes,
  * or Image -> Image Output. The paint route is exactly one solid Fill, one
- * Stroke, or one of each in either order. Canvas may opt into a dedicated
- * Transform after Boolean A/B with two direct shapes and no external route
- * consumers. Curve moves are a batch of authored anchor Positions; their
- * relative handles and topology are never rewritten.
- * All non-path inputs in that capsule must be literal, so no reference/data
- * branch can turn a translation into a simultaneous size, pivot or paint edit.
- * Disconnected nodes do not choose the target and are never modified.
+ * Stroke, one of each in either order, or one single Linear / Radial / Angular
+ * Gradient Fill with an optional preceding Fill and an optional following
+ * Stroke. Canvas may opt into a dedicated Transform after Boolean A/B with two
+ * direct shapes and no external route consumers. Curve moves are a batch of
+ * authored anchor Positions; their relative handles and topology are never
+ * rewritten. All non-path inputs in that capsule must be literal (except the
+ * target coordinates and other unchanged literal-safe values), so no
+ * reference/data branch can turn a translation into a simultaneous size,
+ * pivot or paint edit. Disconnected nodes do not choose the target and are
+ * never modified.
  *
- * Hidden, guide and locked layers, bypassed route nodes, attached Text, gradients,
- * other paint stacks and arbitrary geometry graphs are selection-only here.
- * Parameter locks protect the edited parameter; unchanged parameters may be locked.
+ * For a gradient route the authored absolute-artboard coordinates (Linear
+ * start/end, Radial center, Angular center) move by the same XY delta. Locked,
+ * connected or expression-driven gradient coordinates, multiple gradients,
+ * shared route consumers, bypassed nodes and other paint stacks are refused
+ * explicitly.
+ *
+ * Hidden, guide and locked layers, bypassed route nodes, attached Text and
+ * arbitrary geometry graphs are selection-only here. Parameter locks protect
+ * the edited parameter; unchanged parameters may be locked.
  *
  * Success describes adding an ARTBOARD-SPACE XY delta to one Vector2 value,
- * or every Position identified by a Curve's complete ordered point ID list.
- * Transform offset is applied AFTER scale/rotation by core, including negative
- * scale. No inverse matrix or source-stage movement is involved. Zero scale /
- * other empty outputs are refused. This does not insert nodes, apply a delta,
- * update selection or own History. Callers must re-resolve before committing.
- * Pass the same loaded fonts/image assets used to render the final artwork.
+ * every Position identified by a Curve's complete ordered point ID list, and
+ * the gradient coordinates when present. Transform offset is applied AFTER
+ * scale/rotation by core, including negative scale. No inverse matrix or
+ * source-stage movement is involved. Zero scale / other empty outputs are
+ * refused. This does not insert nodes, apply a delta, update selection or own
+ * History. Callers must re-resolve before committing. Pass the same loaded
+ * fonts/image assets used to render the final artwork.
  */
 export function resolveArtworkMoveTarget(
   doc,
@@ -128,11 +134,6 @@ export function resolveArtworkMoveTarget(
   }
   if (!last)
     return unsupported('missing-source', 'Connect a supported source to the final Output.');
-  if (gradients.has(last.type))
-    return unsupported(
-      'artboard-gradient',
-      'Whole-artwork movement through an artboard-space gradient is not supported.',
-    );
 
   let generator,
     transform,
@@ -140,6 +141,8 @@ export function resolveArtworkMoveTarget(
     parameter,
     kind,
     route,
+    paints = [],
+    gradientNode = null,
     canvasOnly = false;
   if (
     output.type === 'Output' &&
@@ -165,7 +168,7 @@ export function resolveArtworkMoveTarget(
     kind = 'image-position';
     route = [generator, output];
   } else {
-    if (last.type !== 'Fill' && last.type !== 'Stroke') {
+    if (last.type !== 'Fill' && last.type !== 'Stroke' && !isGradientFill(last)) {
       if (
         ['Halftone', 'Ordered Dither', 'Line Screen', 'Error Diffusion Dither'].includes(last.type)
       )
@@ -175,40 +178,71 @@ export function resolveArtworkMoveTarget(
         );
       return unsupported(
         'unsupported-graph',
-        'Whole-artwork Move supports one solid Fill and one Stroke before Output. Select a graph node to edit its settings.',
+        'Whole-artwork Move supports one solid Fill and one Stroke, or one Gradient Fill, before Output. Select a graph node to edit its settings.',
       );
     }
-    // The paint capsule is exactly one solid Fill, one Stroke, or both in
-    // either order. Follow each named PaintedPath socket upstream.
+    // The paint capsule is one solid Fill and/or Stroke in either order, or
+    // one literal Gradient Fill optionally preceded by Fill and followed by
+    // Stroke. Follow each named PaintedPath socket upstream.
     const downstream = [];
     let cursor = last;
-    while (cursor && (cursor.type === 'Fill' || cursor.type === 'Stroke')) {
-      if (downstream.some((paint) => paint.type === cursor.type))
+    while (
+      cursor &&
+      (cursor.type === 'Fill' || cursor.type === 'Stroke' || isGradientFill(cursor))
+    ) {
+      if (downstream.length >= 4)
         return unsupported(
           'unsupported-graph',
-          'Whole-artwork Move supports one solid Fill and one Stroke before Output. Select a graph node to edit its settings.',
+          'Whole-artwork Move supports one solid Fill and one Stroke, or one Gradient Fill, before Output. Select a graph node to edit its settings.',
         );
       downstream.push(cursor);
       const upstream = pathSource(cursor, 'PaintedPath');
       if (!upstream)
         return unsupported(
           'missing-source',
-          `The solid ${cursor.type} needs a supported geometry source.`,
-        );
-      if (gradients.has(upstream.type))
-        return unsupported(
-          'artboard-gradient',
-          'Whole-artwork movement through an artboard-space gradient is not supported.',
+          `The ${cursor.type} needs a supported geometry source.`,
         );
       cursor = upstream;
     }
-    const paints = downstream.reverse();
+    const ordered = downstream.reverse();
+    const pattern = ordered
+      .map((paint) => (isGradientFill(paint) ? 'Gradient' : paint.type))
+      .join('>');
+    const gradientCount = ordered.filter(isGradientFill).length;
+    if (gradientCount > 1)
+      return unsupported(
+        'gradient-route',
+        'Whole-artwork Move supports only one Gradient Fill per artwork route. Select the Gradient Fill node in the graph to edit its settings.',
+      );
+    if (gradientCount === 1) {
+      if (
+        !['Gradient', 'Fill>Gradient', 'Gradient>Stroke', 'Fill>Gradient>Stroke'].includes(pattern)
+      )
+        return unsupported(
+          'gradient-route',
+          'Gradient artwork movement supports generator -> (optional Transform) -> (optional Fill) -> one Gradient Fill -> (optional Stroke) -> Output.',
+        );
+      gradientNode = ordered.find(isGradientFill);
+      paints = ordered;
+    } else {
+      if (!['Fill', 'Stroke', 'Fill>Stroke', 'Stroke>Fill'].includes(pattern))
+        return unsupported(
+          'unsupported-graph',
+          'Whole-artwork Move supports one solid Fill and one Stroke before Output. Select a graph node to edit its settings.',
+        );
+      paints = ordered;
+    }
     generator = cursor;
     if (generator.type === 'Transform') {
       transform = generator;
       generator = pathSource(transform, 'Path');
     }
     if (allowBooleanTransform && transform && generator?.type === 'Boolean') {
+      if (gradientNode)
+        return unsupported(
+          'gradient-route',
+          'Gradient Fill is not supported on Boolean artwork movement. Select the Gradient Fill node in the graph to edit it.',
+        );
       const a = pathSource(generator, 'Path', 'a'),
         b = pathSource(generator, 'Path', 'b');
       if (!a || !b || a.id === b.id || !shapes.has(a.type) || !shapes.has(b.type))
@@ -321,6 +355,32 @@ export function resolveArtworkMoveTarget(
       return unsupported('expression-position', 'An artwork move parameter has an expression.');
   }
 
+  if (gradientNode) {
+    for (const key of gradientCoordinateKeys(gradientNode.type)) {
+      const q = gradientNode.params?.[key];
+      if (!q || q.type !== 'Vector2' || !finitePoint(q.value))
+        return unsupported(
+          'invalid-position',
+          `The ${gradientNode.type} ${key} coordinate must be a finite Vector2.`,
+        );
+      if (q.locked !== false)
+        return unsupported(
+          'locked-position',
+          `The ${gradientNode.type} ${key} coordinate is locked. Unlock it before moving the artwork.`,
+        );
+      if (q.source !== undefined || q.sourcePort !== undefined)
+        return unsupported(
+          'driven-position',
+          `The ${gradientNode.type} ${key} coordinate is connected to a source. Disconnect it before moving the artwork.`,
+        );
+      if (q.expression !== '')
+        return unsupported(
+          'expression-position',
+          `The ${gradientNode.type} ${key} coordinate has an expression. Clear it before moving the artwork.`,
+        );
+    }
+  }
+
   // This exact slice deliberately refuses ALL output-affecting non-path
   // connections, including Reference -> Separate/Math -> a size/pivot/paint
   // input. Do not assume a reference is harmless because it is off the main
@@ -407,6 +467,28 @@ export function resolveArtworkMoveTarget(
       return unsupported('shared-route', 'The Boolean artwork route has other consumers.');
   }
 
+  if (gradientNode) {
+    // A gradient artwork is movable only when its complete linear route has no
+    // branch or second consumer, in this layer or any bound Composition.
+    const allowed = route.slice(1).map((consumer, index) => ({
+      source: route[index].id,
+      nodeId: consumer.id,
+      key: 'path',
+    }));
+    if (
+      hasExternalArtworkMoveConsumer(
+        doc,
+        layerId,
+        route.map((n) => n.id),
+        allowed,
+      )
+    )
+      return unsupported(
+        'shared-route',
+        `The ${gradientNode.type} artwork route is used elsewhere. Disconnect other consumers before moving it.`,
+      );
+  }
+
   // Core evaluation diagnoses unavailable fonts/assets, invalid dimensions,
   // invalid expressions and stored bypass/type errors. Work on an isolated
   // clone so neither document state nor its evaluation cache is touched.
@@ -437,10 +519,10 @@ export function resolveArtworkMoveTarget(
       return unsupported('empty-output', 'The final artwork has no nonzero area.');
     if (canvasOnly && !(localPathArea(value) > 0))
       return unsupported('empty-output', 'The final artwork has no nonzero area.');
-    const visibleFill = value.fill && value.fill.alpha > 0,
+    const visibleFill = value.fill && (value.fill.kind ? true : value.fill.alpha > 0),
       visibleStroke = value.stroke && value.stroke.alpha > 0 && value.stroke.width > 0;
     if (!['image', 'painted-group'].includes(value.kind) && !visibleFill && !visibleStroke)
-      return unsupported('empty-output', 'The final artwork has no visible solid Fill or Stroke.');
+      return unsupported('empty-output', 'The final artwork has no visible Fill or Stroke.');
   } catch (error) {
     return unsupported('unavailable-output', error.message || 'The final artwork is unavailable.');
   }
@@ -467,6 +549,18 @@ export function resolveArtworkMoveTarget(
             value: [...positions[0].value],
           }),
       coordinateSpace: 'artboard',
+      ...(gradientNode
+        ? {
+            gradient: {
+              nodeId: gradientNode.id,
+              type: gradientNode.type,
+              parameters: gradientCoordinateKeys(gradientNode.type).map((key) => ({
+                key,
+                value: [...gradientNode.params[key].value],
+              })),
+            },
+          }
+        : {}),
       ...(canvasOnly ? { canvasOnly: true } : {}),
       route: route.map((n) => ({ nodeId: n.id, type: n.type })),
     },

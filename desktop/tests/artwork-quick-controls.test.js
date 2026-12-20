@@ -180,21 +180,97 @@ test('disconnected extra nodes do not hide the resolved supported route', () => 
   );
 });
 
-test('gradient, repeater, mask, Boolean, Join, multi-paint and non-paint routes point at the node to inspect', () => {
+test('literal single Linear, Radial and Angular gradients expose Geometry, Gradient and optional Stroke', () => {
+  const expectedKeys = {
+    'Linear Gradient Fill': ['startColor', 'endColor'],
+    'Radial Gradient Fill': ['startColor', 'endColor', 'radius'],
+    'Angular Gradient Fill': [
+      'startColor',
+      'color1',
+      'position1',
+      'color2',
+      'position2',
+      'endColor',
+      'angle',
+      'clockwise',
+    ],
+  };
   for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill']) {
-    const fixture = artworkDocument('Rectangle');
-    const gradient = node(type, 650, 50);
+    const fixture = artworkDocument('Rectangle'),
+      gradient = node(type, 650, 50);
     fixture.layer.nodes.push(gradient);
     connect(fixture.layer, fixture.generator.id, gradient.id, 'path');
     connect(fixture.layer, gradient.id, fixture.output.id, 'path');
     const quick = resolveArtworkQuickControls(fixture.layer);
-    assert.equal(quick.supported, false, type);
-    assert.equal(quick.code, 'gradient-fill', type);
-    assert.equal(quick.focusNodeId, gradient.id, type);
-    assert.match(quick.reason, /^[^\n]+$/, type);
-    assert.match(quick.reason, /Gradient Fill/, type);
-  }
+    assert.equal(quick.supported, true, `${type}: ${quick.reason}`);
+    assert.equal(quick.generator.type, 'Rectangle');
+    assert.deepEqual(keys(quick.geometry), ['size']);
+    assert.equal(quick.fill, null, type);
+    assert.equal(quick.gradient.nodeId, gradient.id, type);
+    assert.equal(quick.gradient.type, type, type);
+    assert.deepEqual(keys(quick.gradient.fields), expectedKeys[type], type);
+    assert.ok(
+      quick.gradient.fields.every((field) => field.nodeId === gradient.id),
+      type,
+    );
+    assert.equal(quick.stroke, null, type);
+    assert.deepEqual(
+      quick.route.map((entry) => entry.type),
+      ['Rectangle', type, 'Output'],
+      type,
+    );
 
+    // Fill before the gradient and Stroke after it remain on the safe route.
+    const full = artworkDocument('Circle'),
+      fullGradient = node(type, 650, 50),
+      fullStroke = node('Stroke', 900, 50);
+    full.layer.nodes.push(fullGradient, fullStroke);
+    connect(full.layer, full.generator.id, full.fill.id, 'path');
+    connect(full.layer, full.fill.id, fullGradient.id, 'path');
+    connect(full.layer, fullGradient.id, fullStroke.id, 'path');
+    connect(full.layer, fullStroke.id, full.output.id, 'path');
+    const resolvedFull = resolveArtworkQuickControls(full.layer);
+    assert.equal(resolvedFull.supported, true, `${type} full: ${resolvedFull.reason}`);
+    assert.equal(resolvedFull.fill, null, `${type} gradient replaces the solid fill`);
+    assert.equal(resolvedFull.gradient.nodeId, fullGradient.id, type);
+    assert.equal(resolvedFull.stroke.nodeId, fullStroke.id, type);
+    assert.deepEqual(
+      resolvedFull.route.map((entry) => entry.type),
+      ['Circle', 'Fill', type, 'Stroke', 'Output'],
+      type,
+    );
+  }
+});
+
+test('driven, locked or expression gradient coordinates fall back to the gradient node', () => {
+  for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill']) {
+    const coordinate = type === 'Linear Gradient Fill' ? 'start' : 'center';
+    for (const [kind, code] of [
+      ['locked', 'locked-gradient'],
+      ['source', 'driven-gradient'],
+      ['expression', 'expression-gradient'],
+    ]) {
+      const fixture = artworkDocument('Rectangle'),
+        gradient = node(type, 650, 50);
+      fixture.layer.nodes.push(gradient);
+      connect(fixture.layer, fixture.generator.id, gradient.id, 'path');
+      connect(fixture.layer, gradient.id, fixture.output.id, 'path');
+      if (kind === 'locked') gradient.params[coordinate].locked = true;
+      if (kind === 'source') gradient.params[coordinate].source = fixture.generator.id;
+      if (kind === 'expression') gradient.params[coordinate].expression = '10; 20';
+      const quick = resolveArtworkQuickControls(fixture.layer);
+      assert.equal(quick.supported, false, `${type} ${kind}`);
+      assert.equal(quick.code, code, `${type} ${kind}`);
+      assert.equal(quick.focusNodeId, gradient.id, `${type} ${kind}`);
+      assert.match(quick.reason, /^[^\n]+$/, `${type} ${kind}`);
+      assert.match(quick.reason, new RegExp(type), `${type} ${kind}`);
+      assert.match(quick.reason, new RegExp(coordinate), `${type} ${kind}`);
+      assert.match(quick.reason, /graph/i, `${type} ${kind}`);
+    }
+  }
+});
+
+test('repeater, mask, Boolean, Join, multi-paint and non-paint routes point at the node to inspect', () => {
   {
     const fixture = artworkDocument('Circle');
     const repeater = node('Geometry Repeater', 340, 50);

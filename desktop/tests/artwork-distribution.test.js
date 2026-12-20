@@ -169,6 +169,7 @@ test('unsupported mixed members, including fixed endpoints, reject all with a na
       l.nodes.push(n);
       connect(l, l.nodes[0].id, n.id, 'path');
       connect(l, n.id, l.output, 'path');
+      n.params.start.expression = '10; 20';
     },
     'empty bounds': (l) => {
       const n = node('Transform');

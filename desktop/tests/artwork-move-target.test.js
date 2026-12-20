@@ -7,6 +7,7 @@ import {
   resolveArtworkMoveTarget,
   CURVE_ARTWORK_MOVE_POINT_LIMIT,
 } from '../src/artwork-move-target.js';
+import { translateArtworkTargets } from '../src/artwork-multi-move.js';
 
 const bytes = fs.readFileSync(new URL('../public/fonts/DejaVuSans.ttf', import.meta.url));
 const fonts = {
@@ -359,31 +360,177 @@ test('Boolean, Repeater, Remap and arbitrary converters never pick an upstream s
   refuse(f, 'unsupported-graph');
 });
 
-test('gradients stay selection-only even in Fill and/or Stroke paint routes', () => {
+function gradientFixture(
+  type = 'Linear Gradient Fill',
+  { transformed = false, fillBefore = false, strokeAfter = false } = {},
+) {
+  const doc = document(),
+    layer = doc.layers[0],
+    generator = node('Rectangle', 73, 59),
+    transform = transformed ? node('Transform', 301, 161) : null,
+    fill = fillBefore ? node('Fill', 430, 83) : null,
+    gradient = node(type, 650, 50),
+    stroke = strokeAfter ? node('Stroke', 830, 83) : null,
+    output = node('Output', 709, 121);
+  generator.params.center.value = [240, 180];
+  generator.params.size.value = [180, 110];
+  if (transform) {
+    transform.params.anchor.value = [240, 180];
+    transform.params.offset.value = [0, 0];
+    transform.params.scale.value = 0.8;
+    transform.params.rotation.value = 25;
+  }
+  if (type === 'Linear Gradient Fill') {
+    gradient.params.start.value = [155, 145];
+    gradient.params.end.value = [325, 225];
+  } else {
+    gradient.params.center.value = [240, 180];
+    if (type === 'Radial Gradient Fill') gradient.params.radius.value = 95;
+    if (type === 'Angular Gradient Fill') gradient.params.angle.value = 35;
+  }
+  let previous = generator;
+  const nodes = [generator];
+  const attach = (next, key = 'path') => {
+    next.params[key].source = previous.id;
+    nodes.push(next);
+    previous = next;
+  };
+  if (transform) attach(transform);
+  if (fill) {
+    fill.params.color.value = { hex: '#264653', alpha: 1 };
+    attach(fill);
+  }
+  attach(gradient);
+  if (stroke) {
+    stroke.params.color.value = { hex: '#f4a261', alpha: 1 };
+    stroke.params.width.value = 6;
+    attach(stroke);
+  }
+  output.params.path.source = previous.id;
+  nodes.push(output);
+  layer.nodes = nodes;
+  layer.output = output.id;
+  return { doc, layer, generator, transform, fill, gradient, stroke, output };
+}
+
+test('one literal Linear, Radial or Angular gradient is a safe move capsule in its bounded route', () => {
   for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill'])
-    for (const route of ['direct', 'before-fill', 'before-stroke', 'between-fill-stroke']) {
-      const f = fixture('Rectangle', true),
-        gradient = node(type);
-      gradient.params.path.source = f.transform.id;
-      f.layer.nodes.push(gradient);
-      if (route === 'direct') f.output.params.path.source = gradient.id;
-      if (route === 'before-fill') f.fill.params.path.source = gradient.id;
-      if (route === 'before-stroke') {
-        const stroke = node('Stroke');
-        stroke.params.path.source = gradient.id;
-        f.layer.nodes.push(stroke);
-        f.layer.nodes = f.layer.nodes.filter((n) => n !== f.fill);
-        f.output.params.path.source = stroke.id;
+    for (const [variant, options, route] of [
+      ['direct', {}, ['Rectangle', type, 'Output']],
+      ['transform', { transformed: true }, ['Rectangle', 'Transform', type, 'Output']],
+      ['fill-before', { fillBefore: true }, ['Rectangle', 'Fill', type, 'Output']],
+      ['stroke-after', { strokeAfter: true }, ['Rectangle', type, 'Stroke', 'Output']],
+      [
+        'full',
+        { transformed: true, fillBefore: true, strokeAfter: true },
+        ['Rectangle', 'Transform', 'Fill', type, 'Stroke', 'Output'],
+      ],
+    ]) {
+      const f = gradientFixture(type, options),
+        before = structuredClone(f.doc),
+        resolved = resolve(f);
+      assert.equal(resolved.supported, true, `${type} ${variant}: ${resolved.reason}`);
+      assert.equal(resolved.target.nodeId, (f.transform || f.generator).id, `${type} ${variant}`);
+      assert.deepEqual(
+        resolved.target.route.map((entry) => entry.type),
+        route,
+        `${type} ${variant}`,
+      );
+      assert.equal(resolved.target.gradient.nodeId, f.gradient.id, `${type} ${variant}`);
+      assert.equal(resolved.target.gradient.type, type, `${type} ${variant}`);
+      assert.equal(
+        resolved.target.gradient.parameters.length,
+        type === 'Linear Gradient Fill' ? 2 : 1,
+      );
+      translateArtworkTargets(f.doc, resolved.target, [13.5, -7.25]);
+      const moved = f.doc.layers.find((entry) => entry.id === f.layer.id),
+        movedGenerator = moved.nodes.find((entry) => entry.id === f.generator.id),
+        movedGradient = moved.nodes.find((entry) => entry.id === f.gradient.id);
+      if (!f.transform)
+        assert.deepEqual(movedGenerator.params.center.value, [253.5, 172.75], `${type} ${variant}`);
+      if (type === 'Linear Gradient Fill') {
+        assert.deepEqual(movedGradient.params.start.value, [168.5, 137.75], `${type} ${variant}`);
+        assert.deepEqual(movedGradient.params.end.value, [338.5, 217.75], `${type} ${variant}`);
+      } else {
+        assert.deepEqual(movedGradient.params.center.value, [253.5, 172.75], `${type} ${variant}`);
+        assert.equal(
+          movedGradient.params.radius?.value,
+          type === 'Radial Gradient Fill' ? 95 : undefined,
+        );
+        assert.equal(
+          movedGradient.params.angle?.value,
+          type === 'Angular Gradient Fill' ? 35 : undefined,
+        );
       }
-      if (route === 'between-fill-stroke') {
-        const stroke = node('Stroke');
-        gradient.params.path.source = f.fill.id;
-        stroke.params.path.source = gradient.id;
-        f.layer.nodes.push(stroke);
-        f.output.params.path.source = stroke.id;
-      }
-      refuse(f, 'artboard-gradient');
+      assert.notDeepEqual(f.doc, before);
     }
+});
+
+test('multiple, shared, driven or malformed gradients refuse explicitly without side effects', () => {
+  for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill']) {
+    const keys = type === 'Linear Gradient Fill' ? ['start', 'end'] : ['center'];
+    for (const key of keys)
+      for (const [kind, code, reason] of [
+        ['locked', 'locked-position', /coordinate is locked/],
+        ['source', 'driven-position', /coordinate is connected to a source/],
+        ['expression', 'expression-position', /coordinate has an expression/],
+        ['invalid', 'invalid-position', /finite Vector2/],
+      ]) {
+        const f = gradientFixture(type),
+          q = f.gradient.params[key];
+        if (kind === 'locked') q.locked = true;
+        if (kind === 'source') q.source = node('Null').id;
+        if (kind === 'expression') q.expression = '10; 20';
+        if (kind === 'invalid') q.value = [Infinity, 0];
+        const result = resolve(f);
+        assert.equal(result.supported, false, `${type} ${key} ${kind}`);
+        assert.equal(result.code, code, `${type} ${key} ${kind}`);
+        assert.match(result.reason, reason, `${type} ${key} ${kind}`);
+        assert.match(result.reason, new RegExp(type), `${type} ${key} ${kind}`);
+        assert.match(result.reason, new RegExp(key), `${type} ${key} ${kind}`);
+      }
+  }
+  {
+    const f = gradientFixture('Linear Gradient Fill'),
+      second = node('Radial Gradient Fill', 650, 320);
+    second.params.path.source = f.gradient.id;
+    f.output.params.path.source = second.id;
+    f.layer.nodes.push(second);
+    refuse(f, 'gradient-route');
+    assert.match(resolve(f).reason, /only one Gradient Fill/i);
+  }
+  {
+    const f = gradientFixture('Radial Gradient Fill'),
+      consumer = node('Stroke', 650, 320);
+    consumer.params.path.source = f.gradient.id;
+    f.layer.nodes.push(consumer);
+    refuse(f, 'shared-route');
+    assert.match(resolve(f).reason, /used elsewhere/);
+  }
+  {
+    const f = gradientFixture('Angular Gradient Fill'),
+      fill = node('Fill', 650, 320);
+    fill.params.path.source = f.gradient.id;
+    f.output.params.path.source = fill.id;
+    f.layer.nodes.push(fill);
+    refuse(f, 'gradient-route');
+  }
+  {
+    const f = gradientFixture('Linear Gradient Fill'),
+      stroke = node('Stroke', 650, 320);
+    stroke.params.path.source = f.generator.id;
+    f.gradient.params.path.source = stroke.id;
+    f.layer.nodes.splice(1, 0, stroke);
+    refuse(f, 'gradient-route');
+  }
+  {
+    const f = gradientFixture('Linear Gradient Fill'),
+      repeater = node('Geometry Repeater', 340, 50);
+    repeater.params.path.source = f.generator.id;
+    f.gradient.params.path.source = repeater.id;
+    f.layer.nodes.splice(1, 0, repeater);
+    refuse(f, 'unsupported-graph');
+  }
 });
 
 test('valid paint effects evaluate normally while whole-artwork Move gives graph-edit guidance', () => {

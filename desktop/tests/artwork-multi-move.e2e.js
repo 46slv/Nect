@@ -187,10 +187,13 @@ try {
       await page.evaluate(async (d) => {
         const { node, connect } = await import('/src/core.js');
         const l = d.layers[2],
-          n = node('Linear Gradient Fill');
-        l.nodes.push(n);
+          n = node('Linear Gradient Fill'),
+          vector = node('Vector');
+        vector.params.value.value = [200, 200];
+        l.nodes.push(n, vector);
         connect(l, l.nodes[0].id, n.id, 'path');
         connect(l, n.id, l.output, 'path');
+        connect(l, vector.id, n.id, 'start');
         window.nect.load(JSON.stringify(d));
       }, d);
     else if (kind === 'driven')

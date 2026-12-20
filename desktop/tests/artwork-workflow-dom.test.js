@@ -402,7 +402,7 @@ test('Artwork creation and placement use independent layers and explicit, safe e
     },
   );
   await t.test(
-    'unsupported Boolean/repeater/gradient, locks and driven positions are selectable without fallback',
+    'unsupported Boolean/repeater/driven-gradient, locks and driven positions are selectable without fallback',
     () => {
       for (const kind of ['demo', 'repeater', 'gradient', 'locked', 'driven', 'bypass']) {
         let { d, l, ids } = fixture();
@@ -426,6 +426,7 @@ test('Artwork creation and placement use independent layers and explicit, safe e
           l.nodes.push(g);
           connect(l, ids.nodeId, g.id, 'path');
           connect(l, g.id, l.output, 'path');
+          g.params.start.expression = '10; 20';
         }
         if (kind === 'repeater') {
           const r = node('Geometry Repeater');
