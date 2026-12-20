@@ -20,6 +20,10 @@ const nearPoint = (actual, expected, message = '') => {
   near(actual[1], expected[1], `${message} y`, 1e-8);
 };
 const handle = (resolved, kind) => resolved.handles.find((entry) => entry.kind === kind);
+const rounded = (value) => {
+  const result = Math.round(value * 100) / 100;
+  return Object.is(result, -0) ? 0 : result;
+};
 
 function gradientLayer(type) {
   const layer = blankLayer(`${type} artwork`),
@@ -64,14 +68,16 @@ test('Linear Gradient handles resolve coordinates, guides and absolute drags', (
   assert.equal(handle(resolved, 'start').editable, true);
   assert.equal(handle(resolved, 'end').editable, true);
 
-  const movedStart = dragGradientHandle(resolved, 'start', [150, 200]);
-  assert.deepEqual(movedStart, { kind: 'start', key: 'start', value: [150, 200] });
-  const movedEnd = dragGradientHandle(resolved, 'end', [500, 400]);
+  // Dragged coordinates round to two decimals for clean Inspector / node-card values.
+  const movedStart = dragGradientHandle(resolved, 'start', [150.126, 200.456]);
+  assert.deepEqual(movedStart, { kind: 'start', key: 'start', value: [150.13, 200.46] });
+  const movedEnd = dragGradientHandle(resolved, 'end', [499.996, 400.004]);
   assert.deepEqual(movedEnd, { kind: 'end', key: 'end', value: [500, 400] });
   assert.equal(dragGradientHandle(resolved, 'center', [350, 260]), null);
   assert.equal(dragGradientHandle(resolved, 'start', [Number.NaN, 200]), null);
   // Collapsing both endpoints is refused rather than sending a zero-length gradient.
   assert.equal(dragGradientHandle(resolved, 'start', [420, 340]), null);
+  assert.equal(dragGradientHandle(resolved, 'start', [420.001, 340.002]), null);
 });
 
 test('Linear Shift-drag snaps the dragged endpoint to 15° from the opposite endpoint and Alt bypasses', () => {
@@ -88,7 +94,10 @@ test('Linear Shift-drag snaps the dragged endpoint to 15° from the opposite end
   const snapped = dragGradientHandle(resolved, 'start', pointer, { shiftKey: true });
   nearPoint(
     snapped.value,
-    [anchor[0] + Math.cos(snappedAngle) * length, anchor[1] + Math.sin(snappedAngle) * length],
+    [
+      rounded(anchor[0] + Math.cos(snappedAngle) * length),
+      rounded(anchor[1] + Math.sin(snappedAngle) * length),
+    ],
     'snapped start',
   );
   const startAngle =
@@ -96,16 +105,19 @@ test('Linear Shift-drag snaps the dragged endpoint to 15° from the opposite end
   near(
     startAngle / GRADIENT_HANDLE_ANGLE_STEP,
     Math.round(startAngle / GRADIENT_HANDLE_ANGLE_STEP),
+    'snapped start angle',
+    0.02,
   );
   near(
     Math.hypot(snapped.value[0] - anchor[0], snapped.value[1] - anchor[1]),
     length,
     'snap preserves radius',
+    0.02,
   );
 
   // Dragging end snaps around the fixed start endpoint.
   const startAnchor = resolved.values.start,
-    endPointer = [480, 190],
+    endPointer = [480.126, 190.444],
     endLength = Math.hypot(endPointer[0] - startAnchor[0], endPointer[1] - startAnchor[1]),
     endAngle = Math.atan2(endPointer[1] - startAnchor[1], endPointer[0] - startAnchor[0]),
     snappedEndAngle =
@@ -115,19 +127,19 @@ test('Linear Shift-drag snaps the dragged endpoint to 15° from the opposite end
   nearPoint(
     snappedEnd.value,
     [
-      startAnchor[0] + Math.cos(snappedEndAngle) * endLength,
-      startAnchor[1] + Math.sin(snappedEndAngle) * endLength,
+      rounded(startAnchor[0] + Math.cos(snappedEndAngle) * endLength),
+      rounded(startAnchor[1] + Math.sin(snappedEndAngle) * endLength),
     ],
     'snapped end',
   );
 
-  // Alt bypasses Shift snapping and keeps the raw pointer value.
+  // Alt bypasses Shift snapping and keeps the rounded raw pointer value.
   assert.deepEqual(
     dragGradientHandle(resolved, 'end', endPointer, { shiftKey: true, altKey: true }),
     {
       kind: 'end',
       key: 'end',
-      value: endPointer,
+      value: [480.13, 190.44],
     },
   );
 });
@@ -144,26 +156,30 @@ test('Radial Gradient handles place center/radius, compute hypot radius and clam
   nearPoint(handle(resolved, 'radius').position, [420, 260], 'radius handle');
   assert.deepEqual(resolved.guides, [{ from: [300, 260], to: [420, 260] }]);
 
-  assert.deepEqual(dragGradientHandle(resolved, 'center', [340, 300]), {
+  assert.deepEqual(dragGradientHandle(resolved, 'center', [340.126, 300.456]), {
     kind: 'center',
     key: 'center',
-    value: [340, 300],
+    value: [340.13, 300.46],
   });
-  // Radius is the absolute point-to-center distance, not a delta.
-  const radiusDrag = dragGradientHandle(resolved, 'radius', [300 + 60, 260 + 80]);
+  // Radius is the absolute point-to-center distance, not a delta, rounded to 2 decimals.
+  const radiusDrag = dragGradientHandle(resolved, 'radius', [300 + 55.555, 260 + 44.444]);
   assert.equal(radiusDrag.key, 'radius');
-  near(radiusDrag.value, 100, 'hypot radius');
+  assert.equal(radiusDrag.value, rounded(Math.hypot(55.555, 44.444)));
+  assert.equal(dragGradientHandle(resolved, 'radius', [300 + 60, 260 + 80]).value, 100);
 
   // Pointer at/near the center clamps to the 1 px authored minimum.
   const atCenter = dragGradientHandle(resolved, 'radius', [300, 260]);
   assert.equal(atCenter.value, GRADIENT_HANDLE_MIN_RADIUS);
   const almost = dragGradientHandle(resolved, 'radius', [300.4, 260.2]);
   assert.equal(almost.value, GRADIENT_HANDLE_MIN_RADIUS);
-  // Radial center stays inside the authored ±100000 px range.
+  // Radial center stays inside the authored ±100000 px range and normalizes -0.
   assert.deepEqual(
-    dragGradientHandle(resolved, 'center', [200000, -200000]).value,
+    dragGradientHandle(resolved, 'center', [200000.126, -200000.456]).value,
     [100000, -100000],
   );
+  const zeroCenter = dragGradientHandle(resolved, 'center', [-0.001, 0.001]);
+  assert.deepEqual(zeroCenter.value, [0, 0]);
+  assert.equal(Object.is(zeroCenter.value[0], -0), false);
 });
 
 test('Angular Gradient handles use zoom-independent knob distance, atan2 angle and Shift snapping', () => {
@@ -199,21 +215,32 @@ test('Angular Gradient handles use zoom-independent knob distance, atan2 angle a
   near(dragGradientHandle(resolved, 'angle', [-100, 260]).value, 180);
   near(
     dragGradientHandle(resolved, 'angle', [-100, 270]).value,
-    (Math.atan2(10, -400) * 180) / Math.PI,
+    rounded((Math.atan2(10, -400) * 180) / Math.PI),
   );
-  // Shift snaps arbitrary pointer angles to 15° increments; Alt bypasses.
+  // Shift snaps arbitrary pointer angles to 15° increments; Alt bypasses and rounds.
   const pointer = [300 + 42, 260 + 24],
     raw = (Math.atan2(24, 42) * 180) / Math.PI,
     snapped = dragGradientHandle(resolved, 'angle', pointer, { shiftKey: true });
   near(snapped.value, Math.round(raw / 15) * 15, 'snapped angle');
   near(
     dragGradientHandle(resolved, 'angle', pointer, { shiftKey: true, altKey: true }).value,
-    raw,
+    rounded(raw),
     'Alt angle bypass',
   );
+  assert.equal(
+    dragGradientHandle(resolved, 'angle', pointer, { shiftKey: true, altKey: true }).value,
+    29.74,
+  );
+  // A tiny negative angle normalizes -0 to 0.
+  const zeroAngle = dragGradientHandle(resolved, 'angle', [300 + 100, 260 - 0.00001]);
+  assert.equal(zeroAngle.value, 0);
+  assert.equal(Object.is(zeroAngle.value, -0), false);
   // A pointer exactly on the center has no direction.
   assert.equal(dragGradientHandle(resolved, 'angle', [300, 260]), null);
-  assert.deepEqual(dragGradientHandle(resolved, 'center', [320, 240]).value, [320, 240]);
+  assert.deepEqual(
+    dragGradientHandle(resolved, 'center', [320.126, 239.876]).value,
+    [320.13, 239.88],
+  );
   // Invalid zoom falls back to the default 56 px knob orbit.
   const unit = resolveGradientHandles(layer, { selectedNodeId: gradient.id, zoom: 0 });
   near(

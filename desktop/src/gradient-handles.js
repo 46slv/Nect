@@ -272,6 +272,13 @@ export function resolveGradientHandles(
 }
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+// Authored gradient values use clean hundredths after a drag; -0 is normalized
+// so Inspector and node-card fields never show a negative zero.
+const roundHundredth = (value) => {
+  const rounded = Math.round(value * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+};
+const roundPoint = (point) => [roundHundredth(point[0]), roundHundredth(point[1])];
 
 function snapVectorFromAnchor(anchor, point, stepDegrees) {
   const dx = point[0] - anchor[0],
@@ -280,7 +287,7 @@ function snapVectorFromAnchor(anchor, point, stepDegrees) {
   if (!Number.isFinite(length) || !(length > 1e-9)) return null;
   const step = (stepDegrees * Math.PI) / 180,
     angle = Math.round(Math.atan2(dy, dx) / step) * step;
-  return [anchor[0] + Math.cos(angle) * length, anchor[1] + Math.sin(angle) * length];
+  return roundPoint([anchor[0] + Math.cos(angle) * length, anchor[1] + Math.sin(angle) * length]);
 }
 
 /**
@@ -308,7 +315,7 @@ export function dragGradientHandle(
     const anchor = kind === 'start' ? values.end : values.start;
     const next = snap
       ? snapVectorFromAnchor(anchor, pointer, GRADIENT_HANDLE_ANGLE_STEP)
-      : [...pointer];
+      : roundPoint(pointer);
     if (!next || !finitePoint(next)) return null;
     if (Math.hypot(next[0] - anchor[0], next[1] - anchor[1]) <= 1e-9) return null;
     return { kind, key: kind, value: next };
@@ -318,10 +325,10 @@ export function dragGradientHandle(
       return {
         kind,
         key: kind,
-        value: [
+        value: roundPoint([
           clamp(pointer[0], -MAX_GRADIENT_COORDINATE, MAX_GRADIENT_COORDINATE),
           clamp(pointer[1], -MAX_GRADIENT_COORDINATE, MAX_GRADIENT_COORDINATE),
-        ],
+        ]),
       };
     if (kind === 'radius') {
       const distance = Math.hypot(pointer[0] - values.center[0], pointer[1] - values.center[1]);
@@ -329,10 +336,12 @@ export function dragGradientHandle(
       return {
         kind,
         key: kind,
-        value: clamp(
-          Math.max(GRADIENT_HANDLE_MIN_RADIUS, distance),
-          GRADIENT_HANDLE_MIN_RADIUS,
-          MAX_GRADIENT_RADIUS,
+        value: roundHundredth(
+          clamp(
+            Math.max(GRADIENT_HANDLE_MIN_RADIUS, distance),
+            GRADIENT_HANDLE_MIN_RADIUS,
+            MAX_GRADIENT_RADIUS,
+          ),
         ),
       };
     }
@@ -343,10 +352,10 @@ export function dragGradientHandle(
       return {
         kind,
         key: kind,
-        value: [
+        value: roundPoint([
           clamp(pointer[0], -MAX_GRADIENT_COORDINATE, MAX_GRADIENT_COORDINATE),
           clamp(pointer[1], -MAX_GRADIENT_COORDINATE, MAX_GRADIENT_COORDINATE),
-        ],
+        ]),
       };
     if (kind === 'angle') {
       const dx = pointer[0] - values.center[0],
@@ -354,8 +363,7 @@ export function dragGradientHandle(
       if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 1e-9) return null;
       let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
       if (snap) angle = Math.round(angle / GRADIENT_HANDLE_ANGLE_STEP) * GRADIENT_HANDLE_ANGLE_STEP;
-      if (Object.is(angle, -0)) angle = 0;
-      return { kind, key: kind, value: angle };
+      return { kind, key: kind, value: roundHundredth(angle) };
     }
     return null;
   }

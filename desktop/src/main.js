@@ -8630,6 +8630,7 @@ function gradientOverlay() {
   const resolved = gradientHandleContext();
   if (!resolved) return '';
   const scale = canvasScale(),
+    guideDy = resolved.guides[0] ? resolved.guides[0].to[1] - resolved.guides[0].from[1] : 0,
     guides = resolved.guides
       .map(
         (guide) =>
@@ -8643,8 +8644,11 @@ function gradientOverlay() {
             ? 'Drag to adjust; Shift snaps 15°; Alt bypasses snap'
             : handle.kind === 'radius'
               ? 'Drag to adjust radius; Alt bypasses snap'
-              : 'Drag to reposition; Alt bypasses snap';
-        return `<g class="gradient-handle ${esc(handle.kind)}${handle.editable ? '' : ' readonly'}" data-gradient-handle="${esc(handle.kind)}" data-gradient-node="${esc(resolved.nodeId)}" data-gradient-layer="${esc(resolved.layerId)}" data-gradient-editable="${handle.editable}" aria-label="${esc(`${handle.label} gradient handle${handle.editable ? '' : ' (read-only)'}`)}" transform="translate(${x} ${y})"><title>${esc(handle.editable ? `${handle.label} · ${resolved.type} · ${hint}` : `${handle.label} · ${resolved.type} · Read-only: ${handle.reason}`)}</title><g transform="scale(${1 / scale})"><circle class="gradient-handle-hit" r="14"/><circle class="gradient-handle-ring" r="7.5"/><circle class="gradient-handle-dot" r="3.2"/><text x="13" y="4">${esc(handle.label)}</text></g></g>`;
+              : 'Drag to reposition; Alt bypasses snap',
+          // Keep the Center label off its guide line: below it unless the guide
+          // descends, in which case above it.
+          labelY = handle.kind === 'center' ? (guideDy > 1e-6 ? -11 : 17) : 4;
+        return `<g class="gradient-handle ${esc(handle.kind)}${handle.editable ? '' : ' readonly'}" data-gradient-handle="${esc(handle.kind)}" data-gradient-node="${esc(resolved.nodeId)}" data-gradient-layer="${esc(resolved.layerId)}" data-gradient-editable="${handle.editable}" aria-label="${esc(`${handle.label} gradient handle${handle.editable ? '' : ' (read-only)'}`)}" transform="translate(${x} ${y})"><title>${esc(handle.editable ? `${handle.label} · ${resolved.type} · ${hint}` : `${handle.label} · ${resolved.type} · Read-only: ${handle.reason}`)}</title><g transform="scale(${1 / scale})"><circle class="gradient-handle-hit" r="14"/><circle class="gradient-handle-ring" r="7.5"/><circle class="gradient-handle-dot" r="3.2"/><text x="13" y="${labelY}">${esc(handle.label)}</text></g></g>`;
       })
       .join('');
   return `<g class="gradient-handles" data-gradient-overlay data-gradient-source="${esc(resolved.source)}" data-gradient-node="${esc(resolved.nodeId)}" data-gradient-layer="${esc(resolved.layerId)}" data-gradient-type="${esc(resolved.type)}">${guides}${handles}</g>`;

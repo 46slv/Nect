@@ -298,11 +298,12 @@ test('Gradient canvas handles: overlay, live preview, one Undo/Redo, Escape, Shi
         anchor = currentGradient(gradient.id).params.end.value,
         angle =
           (Math.atan2(snappedStart[1] - anchor[1], snappedStart[0] - anchor[0]) * 180) / Math.PI;
-      near(angle / 15, Math.round(angle / 15), 'Shift snaps 15 degrees', 1e-6);
+      near(angle / 15, Math.round(angle / 15), 'Shift snaps 15 degrees', 0.01);
       near(
         Math.hypot(snappedStart[0] - anchor[0], snappedStart[1] - anchor[1]),
         Math.hypot(170 - anchor[0], 200 - anchor[1]),
         'snap preserves pointer distance',
+        0.05,
       );
       $('[data-action="undo"]').click();
       flush();
@@ -379,6 +380,11 @@ test('Gradient canvas handles: overlay, live preview, one Undo/Redo, Escape, Shi
       assert.ok($('[data-gradient-overlay][data-gradient-source="artwork"]'));
       assert.deepEqual(handlePoint('center'), [300, 260]);
       assert.deepEqual(handlePoint('radius'), [420, 260]);
+      assert.equal(
+        handleEl('center').querySelector('text').getAttribute('y'),
+        '17',
+        'Center label clears the horizontal guide line',
+      );
       assert.equal(fieldValues(gradient.id, 'radius').length >= 2, true);
 
       const original = saved();
@@ -476,6 +482,11 @@ test('Gradient canvas handles: overlay, live preview, one Undo/Redo, Escape, Shi
       const movedKnob = handlePoint('angle');
       near(movedKnob[0], 300);
       near(movedKnob[1], 260 + knobDistance);
+      assert.equal(
+        handleEl('center').querySelector('text').getAttribute('y'),
+        '-11',
+        'Center label moves above a descending guide line',
+      );
       up();
       near(currentGradient(gradient.id).params.angle.value, 90);
       assert.deepEqual(currentGradient(gradient.id).params.center.value, [300, 260]);
@@ -488,13 +499,13 @@ test('Gradient canvas handles: overlay, live preview, one Undo/Redo, Escape, Shi
       moveTo([300 + 42, 260 + 24], { shiftKey: true });
       up();
       const snapped = currentGradient(gradient.id).params.angle.value;
-      near(snapped / 15, Math.round(snapped / 15));
+      near(snapped / 15, Math.round(snapped / 15), 'Shift snaps angle', 0.01);
       $('[data-action="undo"]').click();
       flush();
       startHandle('angle');
       moveTo([300 + 42, 260 + 24], { shiftKey: true, altKey: true });
       up();
-      near(currentGradient(gradient.id).params.angle.value, (Math.atan2(24, 42) * 180) / Math.PI);
+      assert.equal(currentGradient(gradient.id).params.angle.value, 29.74);
       $('[data-action="undo"]').click();
       flush();
       assert.equal(saved(), original);
