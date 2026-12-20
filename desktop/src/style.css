@@ -5785,7 +5785,6 @@ input[data-color-scrub-step] {
   min-height: 0;
   background: #f7f8f9;
   color: #20252b;
-  font-family: var(--ui-font-family);
   font-size: 12px;
 }
 .pm-sidebar {

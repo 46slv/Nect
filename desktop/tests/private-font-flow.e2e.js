@@ -45,6 +45,7 @@ await page.route('**/src/storage.js', (route) =>
     body: `
 export * from '/src/storage.js?private-font-original';
 export const desktop = true;
+export const getProjectLibraryState = async () => null;
 export const beginRecovery = async () => 'private-font-test', writeRecovery = async () => Date.now();
 export const listRecovery = async () => [], readRecovery = async () => '', acknowledgeRecovery = async () => {};
 export const listSystemFonts = async () => [], listOsOutlineFonts = async () => [];

@@ -1400,9 +1400,14 @@ mod tests {
 
     fn fixture() -> Fixture {
         let base = tempfile::tempdir().unwrap();
-        let app_root = base.path().join("appdata");
-        let library_dir = base.path().join("library");
-        let outside_dir = base.path().join("outside");
+        // Windows CI runners expose TEMP through an 8.3 short name (`RUNNER~1`),
+        // while `fs::canonicalize` resolves the same folder to the long form
+        // (`runneradmin`). Build the fixture paths from the canonical base so
+        // assertions compare against the paths the library actually returns.
+        let base_dir = canonical_existing(base.path()).unwrap();
+        let app_root = base_dir.join("appdata");
+        let library_dir = base_dir.join("library");
+        let outside_dir = base_dir.join("outside");
         fs::create_dir_all(&library_dir).unwrap();
         fs::create_dir_all(&outside_dir).unwrap();
         let core = LibraryCore::open(app_root.clone()).unwrap();
