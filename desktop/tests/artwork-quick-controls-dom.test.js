@@ -587,6 +587,11 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
       selectLayer(driven.layer.id);
       const fallback = $('.inspector-body [data-quick-controls="unsupported"]');
       assert.ok(fallback);
+      assert.equal(
+        fallback.querySelector('.artwork-quick-reason').hidden,
+        true,
+        'duplicate move refusal is not repeated in Quick Properties',
+      );
       assert.match(
         fallback.querySelector('.artwork-quick-reason').textContent,
         /Linear Gradient Fill start coordinate has an expression\. Edit it in the graph\./,

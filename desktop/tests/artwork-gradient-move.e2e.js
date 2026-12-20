@@ -637,7 +637,13 @@ try {
       'unsupported',
       `${kind}: quick fallback`,
     );
-    const reason = await fallback.locator('.artwork-quick-reason').innerText();
+    const reasonField = fallback.locator('.artwork-quick-reason');
+    assert.equal(
+      await reasonField.isVisible(),
+      false,
+      `${kind}: duplicate quick reason is visually collapsed`,
+    );
+    const reason = await reasonField.textContent();
     assert.match(reason, /^[^\n]+$/, `${kind}: one-line reason`);
     assert.match(
       reason,
