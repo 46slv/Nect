@@ -152,6 +152,7 @@ export const browserTestFiles = Object.freeze([
   'tests/blend.e2e.js',
   'tests/tangent-path.e2e.js',
   'tests/text-ime-missing-glyph.e2e.js',
+  'tests/project-manager.e2e.js',
 ]);
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };

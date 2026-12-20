@@ -97,3 +97,26 @@ test('toolbar grouping keeps labeled output and history controls reachable once'
   assert.equal(project.open, false, 'the menu no longer occludes the opened panel');
   window.happyDOM.abort();
 });
+
+test('desktop Projects button stays beside the brand and Project Manager joins the Project menu', () => {
+  const window = new Window();
+  const app = window.document.createElement('div');
+  app.innerHTML = `<header><div class="brand">Nect</div>
+    <button data-action="project-manager">Projects</button>
+    <button data-action="new">New</button><button data-action="open">Open</button>
+    <button data-action="save">Save</button><button data-action="save-as">Save As</button></header>`;
+  window.document.body.append(app);
+  ensureCommandMenus(app, window.document);
+  const project = [...app.querySelectorAll('.command-menu')].find(
+    (entry) => entry.querySelector('summary')?.textContent === 'Project',
+  );
+  const managerEntry = project.querySelector('[data-action="project-manager-menu"]');
+  assert.ok(managerEntry);
+  assert.equal(managerEntry.textContent, 'Project Manager');
+  assert.equal(managerEntry.closest('.command-menu'), project);
+  const headerButton = app.querySelector('header > [data-action="project-manager"]');
+  assert.ok(headerButton);
+  assert.equal(headerButton.textContent, 'Projects');
+  assert.equal(headerButton.closest('.command-menu'), null);
+  window.happyDOM.abort();
+});

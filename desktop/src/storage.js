@@ -172,6 +172,21 @@ export async function unregisterNectFileAssociation() {
 }
 export const NECT_OPEN_FILE_EVENT = 'nect://open-file';
 
+export async function listenOpenFileEvent(handler) {
+  if (!desktop || typeof handler !== 'function') return () => {};
+  try {
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen(NECT_OPEN_FILE_EVENT, (event) => {
+      try {
+        handler(event?.payload);
+      } catch {}
+    });
+    return typeof unlisten === 'function' ? unlisten : () => {};
+  } catch {
+    return () => {};
+  }
+}
+
 export async function chooseUnsaved(action) {
   if (desktop) return invoke('choose_unsaved', { action });
   return new Promise((resolve) => {

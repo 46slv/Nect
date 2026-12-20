@@ -1,5 +1,7 @@
 import { workspaceIcon } from './ui-icons.js';
 import { chooseNewProjectSize } from './new-project-dialog.js';
+import { createProjectManager } from './project-manager.js';
+import { projectLibrary, projectLibraryDesktop } from './project-library-client.js';
 import { createLayerClipboardOwner } from './layer-clipboard-owner.js';
 import { samePrivateFontSource } from './private-font-source.js';
 import { createFontChoiceController } from './font-choice-controller.js';
@@ -1632,7 +1634,11 @@ function readDocument() {
 }
 const documents = new DocumentLifecycle({
   read: readDocument,
-  write: writeProject,
+  write: async (request) => {
+    const result = await writeProject(request);
+    if (result?.path) void updateProjectThumbnail(result.path);
+    return result;
+  },
   release: releaseProject,
   choose: chooseUnsaved,
   hasLifecycleDraft: () => !!variableAction,
@@ -1690,6 +1696,12 @@ let openRequest = 0,
   svgPartRequest = 0,
   svgPartPick = null,
   artboardUnit = 'px',
+  libraryEnabled = desktop && projectLibraryDesktop,
+  libraryState = null,
+  projectManagerHost = null,
+  projectManager = null,
+  projectManagerActive = false,
+  projectManagerStartupStarted = false,
   svgExportUnit = 'px',
   svgExportSizing = 'fixed',
   svgExportPrecision = 'default',
@@ -7220,7 +7232,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     pathBounds,
   );
   sharedColors.captureViewState();
-  app.innerHTML = `<header><div class="brand"><b>Nect</b><small>SVG</small></div><button data-action="new">New document</button><button data-action="open">Open JSON</button>${
+  app.innerHTML = `<header><div class="brand"><b>Nect</b><small>SVG</small></div>${desktop ? '<button data-action="project-manager" class="projects-button" title="Project Manager">Projects</button>' : ''}<button data-action="new">New document</button><button data-action="open">Open JSON</button>${
     session.projectSnapshot().compositions.length > 1
       ? `<label>Composition <select data-active-composition aria-label="Composition">${session
           .projectSnapshot()
@@ -10377,6 +10389,364 @@ async function confirmReplace(action = 'opening another document') {
   updateDocumentStatus();
   return accepted;
 }
+function projectStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+function isProjectLibraryState(value) {
+  return !!(
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Array.isArray(value.locations) &&
+    Array.isArray(value.recentFiles) &&
+    value.fileAssociation &&
+    typeof value.fileAssociation === 'object'
+  );
+}
+function managerErrorMessage(error) {
+  return error && typeof error === 'object' && 'message' in error
+    ? String(error.message)
+    : String(error ?? 'Operation failed');
+}
+function updateProjectThumbnail(path) {
+  if (!libraryEnabled || typeof path !== 'string' || !path) return Promise.resolve(false);
+  let svg;
+  try {
+    svg = exportSVG(
+      activeCompositionDocument(session.projectSnapshot(), session.activeCompositionId),
+      fonts,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+  if (typeof svg !== 'string' || !svg.trimStart().startsWith('<svg')) return Promise.resolve(false);
+  try {
+    return Promise.resolve(projectLibrary.saveThumbnail(path, svg)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+function ensureProjectManager() {
+  if (!libraryEnabled) return null;
+  if (projectManager) return projectManager;
+  projectManagerHost = document.createElement('div');
+  projectManagerHost.className = 'project-manager-host';
+  projectManagerHost.hidden = true;
+  document.body.append(projectManagerHost);
+  projectManager = createProjectManager({
+    container: projectManagerHost,
+    document,
+    storage: projectStorage(),
+    library: {
+      getState: () => projectLibrary.getState(),
+      pickAndAddLocation: () => projectLibrary.pickAndAddLocation(),
+      setDefaultLocation: (id) => projectLibrary.setDefaultLocation(id),
+      renameLocation: (id, name) => projectLibrary.renameLocation(id, name),
+      removeLocation: (id) => projectLibrary.removeLocation(id),
+      listEntries: (locationId, subpath) => projectLibrary.listEntries(locationId, subpath),
+      createFolder: (locationId, subpath, folderName) =>
+        projectLibrary.createFolder(locationId, subpath, folderName),
+      renameProject: (path, newName) => projectLibrary.renameProject(path, newName),
+      duplicateProject: (path) => projectLibrary.duplicateProject(path),
+      deleteProject: (path) => projectLibrary.deleteProject(path),
+      revealProject: (path) => projectLibrary.revealProject(path),
+      registerFileAssociation: () => projectLibrary.registerFileAssociation(),
+      getRecoveryCount: async () => {
+        try {
+          const copies = await listRecovery();
+          return Array.isArray(copies) ? copies.length : 0;
+        } catch {
+          return 0;
+        }
+      },
+    },
+    onOpenProject: (path) => openLibraryPath(path),
+    onOpenFile: () => openProjectFileFlow({ fromManager: true }),
+    onNewProject: () => runNewProjectFlow({ fromManager: true }),
+    onOpenRecovery: async () => {
+      const restored = await showRecoveryCopies(false);
+      if (restored) leaveProjectManager();
+    },
+    onStateChange: (state) => {
+      if (isProjectLibraryState(state)) libraryState = state;
+    },
+    onError: (message) => notify(message, true),
+  });
+  return projectManager;
+}
+function showProjectManager() {
+  if (!libraryEnabled) return;
+  const controller = ensureProjectManager();
+  if (!controller) return;
+  projectManagerActive = true;
+  if (projectManagerHost) projectManagerHost.hidden = false;
+  app.hidden = true;
+  document.body.classList.add('project-manager-active');
+  void controller.refresh();
+}
+function leaveProjectManager() {
+  if (!projectManagerActive) return;
+  projectManagerActive = false;
+  if (projectManagerHost) projectManagerHost.hidden = true;
+  app.hidden = false;
+  document.body.classList.remove('project-manager-active');
+}
+async function refreshLibraryState() {
+  const next = await projectLibrary.getState();
+  if (isProjectLibraryState(next)) libraryState = next;
+  return isProjectLibraryState(next) ? next : libraryState;
+}
+async function addProjectLocationForDialog() {
+  if (!libraryEnabled) return null;
+  const added = await projectLibrary.pickAndAddLocation();
+  if (!added) return null;
+  const next = await refreshLibraryState();
+  return {
+    locations: next?.locations || [added],
+    defaultLocationId: next?.defaultLocationId ?? null,
+    ...(added?.id ? { addedId: added.id } : {}),
+  };
+}
+async function enterProjectManager() {
+  if (!libraryEnabled || projectManagerActive) return;
+  if (!(await confirmReplace('returning to the project manager'))) return;
+  if (documents.hasPendingEdits()) return;
+  if (documents.dirty) {
+    documents.saved = documents.observe();
+    documents.savedRevision = documents.revision;
+    updateDocumentStatus();
+  }
+  showProjectManager();
+}
+async function runNewProjectFlow({ fromManager = false } = {}) {
+  if (documents.saving || documents.transitioning || document.querySelector('dialog[open]'))
+    return false;
+  const owner = session,
+    state = owner.state,
+    projectRevision = owner.projectRevision,
+    compositionId = owner.activeCompositionId,
+    generation = documents.generation,
+    isCurrent = () =>
+      session === owner &&
+      documents.generation === generation &&
+      owner.projectRevision === projectRevision &&
+      owner.activeCompositionId === compositionId &&
+      owner.state.sessionId === state.sessionId &&
+      owner.state.expectedRevision === state.expectedRevision &&
+      !documents.hasPendingEdits();
+  let context = null;
+  if (libraryEnabled) {
+    try {
+      await refreshLibraryState();
+    } catch {}
+    const managerContext = fromManager ? projectManager?.getContext?.() : null;
+    const locations = Array.isArray(libraryState?.locations) ? libraryState.locations : [];
+    const defaultId =
+      libraryState?.defaultLocationId &&
+      locations.some((location) => location.id === libraryState.defaultLocationId)
+        ? libraryState.defaultLocationId
+        : null;
+    const selectedId =
+      managerContext?.locationId &&
+      locations.some((location) => location.id === managerContext.locationId)
+        ? managerContext.locationId
+        : defaultId || locations[0]?.id || null;
+    context = {
+      locations,
+      defaultLocationId: defaultId,
+      selectedLocationId: selectedId,
+      subpath: managerContext?.subpath || '',
+    };
+  }
+  const blank = blankDocument();
+  const size = await chooseNewProjectSize({
+    width: blank.width,
+    height: blank.height,
+    isCurrent,
+    unit: 'px',
+    desktop: libraryEnabled,
+    locations: context?.locations,
+    defaultLocationId: context?.defaultLocationId,
+    selectedLocationId: context?.selectedLocationId,
+    subpath: context?.subpath,
+    storage: projectStorage(),
+    onAddLocation: libraryEnabled ? addProjectLocationForDialog : undefined,
+  });
+  if (!size) return false;
+  if (!isCurrent()) throw Error('Project changed. Start New again.');
+  if (!fromManager && !(await confirmReplace('creating a new document'))) return false;
+  if (!isCurrent()) throw Error('Project changed. Start New again.');
+  const projectName =
+    typeof size.name === 'string' && size.name.trim() ? size.name.trim() : 'Untitled';
+  const unit = ARTBOARD_UNITS.includes(size.unit) ? size.unit : 'px';
+  const project = migrateLegacyDocumentToCompositionProject({
+    ...blank,
+    width: size.width,
+    height: size.height,
+    name: projectName,
+  });
+  let binding = null;
+  if (libraryEnabled && size.locationId) {
+    let created = null;
+    try {
+      created = await projectLibrary.createProject({
+        locationId: size.locationId,
+        subpath: size.subpath || '',
+        projectName,
+        contents: serializeProject(project),
+      });
+    } catch (error) {
+      notify(managerErrorMessage(error), true);
+      return false;
+    }
+    if (!created?.binding?.token) {
+      notify('Project could not be created', true);
+      return false;
+    }
+    binding = created.binding;
+  }
+  replaceDocument(project, binding ? { binding, saved: true } : {});
+  artboardUnit = unit;
+  selected = null;
+  artworkTarget = null;
+  artworkSelection = new Set();
+  selection = new Set();
+  tool = 'select';
+  leaveProjectManager();
+  notify(
+    binding
+      ? `Project created · ${binding.path}`
+      : 'New blank document · add artwork or graph nodes',
+  );
+  render(true);
+  if (binding?.path) void updateProjectThumbnail(binding.path);
+  document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
+  return true;
+}
+async function openLibraryPath(path) {
+  if (typeof path !== 'string' || !path) return false;
+  const request = ++openRequest,
+    before = readDocument(),
+    generation = documents.generation;
+  const opened = await projectLibrary.openFromPath(path);
+  try {
+    if (request !== openRequest || generation !== documents.generation) return false;
+    if (readDocument() !== before)
+      throw Error('Document changed while reading; open the file again');
+    if (!opened) return false;
+    const next = deserializeProject(opened.contents);
+    await preflightImages(next);
+    if (
+      request !== openRequest ||
+      generation !== documents.generation ||
+      documents.hasPendingEdits() ||
+      readDocument() !== before
+    )
+      throw Error('Document changed while reading; open the file again');
+    await prepareOpenDocument(next, { binding: opened.binding, saved: true });
+    leaveProjectManager();
+    render(true);
+    notify('Project restored');
+    return true;
+  } finally {
+    await documents.releaseUnused(opened?.binding);
+  }
+}
+async function openProjectFileFlow({ fromManager = false } = {}) {
+  if (!fromManager && !(await confirmReplace())) return false;
+  if (desktop) {
+    const request = ++openRequest,
+      before = readDocument(),
+      generation = documents.generation;
+    const opened = await openFile();
+    try {
+      if (request !== openRequest || generation !== documents.generation) return false;
+      if (readDocument() !== before)
+        throw Error('Document changed while reading; open the file again');
+      if (opened !== null) {
+        const next = deserializeProject(opened.contents);
+        await preflightImages(next);
+        if (
+          request !== openRequest ||
+          generation !== documents.generation ||
+          documents.hasPendingEdits() ||
+          readDocument() !== before
+        )
+          throw Error('Document changed while reading; open the file again');
+        await prepareOpenDocument(next, { binding: opened.binding, saved: true });
+        leaveProjectManager();
+        render(true);
+        notify('Project restored');
+        return true;
+      }
+      return false;
+    } finally {
+      // Accepted tokens stay active; every rejected/stale Open is retired.
+      await documents.releaseUnused(opened?.binding);
+    }
+  } else {
+    document.querySelector('#open-file').value = '';
+    document.querySelector('#open-file').click();
+    return false;
+  }
+}
+async function handleOpenFileEvent(path) {
+  if (typeof path !== 'string' || !path || closeInputBlocked()) return;
+  try {
+    if (projectManagerActive) {
+      await openLibraryPath(path);
+      return;
+    }
+    if (!(await confirmReplace('opening a project'))) return;
+    await openLibraryPath(path);
+  } catch (error) {
+    const message = managerErrorMessage(error);
+    notify(message, true);
+    if (projectManagerActive) projectManager?.reportError?.(message);
+  }
+}
+async function initializeProjectLibraryStartup() {
+  if (!libraryEnabled || projectManagerStartupStarted) return false;
+  projectManagerStartupStarted = true;
+  let state;
+  try {
+    state = await projectLibrary.getState();
+  } catch {
+    return false;
+  }
+  if (!isProjectLibraryState(state)) return false;
+  libraryState = state;
+  void projectLibrary
+    .listenOpenFile((path) => {
+      void handleOpenFileEvent(path);
+    })
+    .catch(() => {});
+  let startupPath = null;
+  try {
+    startupPath = await projectLibrary.consumeStartupOpenFile();
+  } catch {
+    startupPath = null;
+  }
+  if (typeof startupPath === 'string' && startupPath) {
+    try {
+      if (await openLibraryPath(startupPath)) return true;
+    } catch (error) {
+      notify(managerErrorMessage(error), true);
+    }
+  }
+  startupRecoveryPending = false;
+  if (documents.dirty) {
+    documents.saved = documents.observe();
+    documents.savedRevision = documents.revision;
+    updateDocumentStatus();
+  }
+  showProjectManager();
+  return true;
+}
 async function openCompositionImportDialog() {
   if (variableAction) throw Error('Finish or cancel variable font preparation first');
   if (documents.hasPendingEdits()) throw Error('Finish or cancel the active edit first');
@@ -10824,6 +11194,7 @@ async function showRecoveryCopies(startup = false) {
       : 'Recovery restored; recovery write failed',
     !protectedCopy,
   );
+  return true;
 }
 function replaceDocument(
   next,
@@ -12409,74 +12780,18 @@ app.addEventListener('click', async (e) => {
           }
           break;
         case 'open':
-          if (!(await confirmReplace())) break;
-          if (desktop) {
-            const request = ++openRequest,
-              before = readDocument(),
-              generation = documents.generation;
-            const opened = await openFile();
-            try {
-              if (request !== openRequest || generation !== documents.generation) break;
-              if (readDocument() !== before)
-                throw Error('Document changed while reading; open the file again');
-              if (opened !== null) {
-                const next = deserializeProject(opened.contents);
-                await preflightImages(next);
-                if (
-                  request !== openRequest ||
-                  generation !== documents.generation ||
-                  documents.hasPendingEdits() ||
-                  readDocument() !== before
-                )
-                  throw Error('Document changed while reading; open the file again');
-                await prepareOpenDocument(next, { binding: opened.binding, saved: true });
-                render(true);
-                notify('Project restored');
-              }
-            } finally {
-              // Accepted tokens stay active; every rejected/stale Open is retired.
-              await documents.releaseUnused(opened?.binding);
-            }
-          } else {
-            document.querySelector('#open-file').value = '';
-            document.querySelector('#open-file').click();
-          }
+          await openProjectFileFlow();
+          break;
+        case 'project-manager':
+        case 'project-manager-menu':
+          await enterProjectManager();
           break;
         case 'add-composition':
           addComposition();
           notify('Composition added');
           break;
         case 'new': {
-          if (documents.saving || documents.transitioning || document.querySelector('dialog[open]'))
-            break;
-          const owner = session,
-            state = owner.state,
-            projectRevision = owner.projectRevision,
-            compositionId = owner.activeCompositionId,
-            generation = documents.generation,
-            blank = blankDocument(),
-            isCurrent = () =>
-              session === owner &&
-              documents.generation === generation &&
-              owner.projectRevision === projectRevision &&
-              owner.activeCompositionId === compositionId &&
-              owner.state.sessionId === state.sessionId &&
-              owner.state.expectedRevision === state.expectedRevision &&
-              !documents.hasPendingEdits();
-          const size = await chooseNewProjectSize({ ...blank, isCurrent });
-          if (!size) break;
-          if (!isCurrent()) throw Error('Project changed. Start New again.');
-          if (!(await confirmReplace('creating a new document'))) break;
-          if (!isCurrent()) throw Error('Project changed. Start New again.');
-          replaceDocument({ ...blank, ...size });
-          selected = null;
-          artworkTarget = null;
-          artworkSelection = new Set();
-          selection = new Set();
-          tool = 'select';
-          notify('New blank document · add artwork or graph nodes');
-          render(true);
-          document.querySelector('.canvas-stage').focus({ preventScroll: true });
+          await runNewProjectFlow();
           break;
         }
         case 'add-blank-layer': {
@@ -19247,6 +19562,14 @@ document.addEventListener('keydown', (e) => {
   )
     return;
   if (e.ctrlKey || e.metaKey) {
+    if (e.key.toLowerCase() === 'n' && !e.shiftKey && !e.altKey) {
+      if (document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      if (projectManagerActive) void runNewProjectFlow({ fromManager: true });
+      else document.querySelector('[data-action="new"]')?.click();
+      return;
+    }
+    if (projectManagerActive) return;
     if (e.key.toLowerCase() === 's') {
       e.preventDefault();
       document.querySelector(`[data-action="${e.shiftKey ? 'save-as' : 'save'}"]`)?.click();
@@ -19257,6 +19580,7 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (projectManagerActive) return;
   if (e.altKey) return;
   const keys = { a: 'direct', v: 'select', p: 'pen', c: 'Circle', r: 'Rectangle', t: 'Text' };
   if (keys[e.key.toLowerCase()])
@@ -19389,6 +19713,13 @@ registerClose(async (finishClose) => {
     // Until registration completes, no editing or recovery selection is possible.
     // A native Close delivered during that interval can safely finish directly.
     if (!closeGuardReady) return await finishProtectedClose(finishClose);
+    if (
+      projectManagerActive &&
+      !documents.dirty &&
+      !documents.hasPendingEdits() &&
+      !closeHasPendingEdits()
+    )
+      return await finishProtectedClose(finishClose);
     let approved;
     if (closeHasPendingEdits()) throw Error('Finish or cancel the active edit before closing.');
     const canClose = await documents.guard('closing Nect', {
@@ -19438,8 +19769,17 @@ registerClose(async (finishClose) => {
   .then(() => {
     closeGuardReady = true;
     if (!closeFinalizing) document.body.inert = startupBodyInert;
-    startRecoveryWhenReady();
-    startRecoveryAcceptanceWhenReady();
+    if (libraryEnabled) {
+      void initializeProjectLibraryStartup()
+        .catch(() => false)
+        .finally(() => {
+          if (!projectManagerActive) startRecoveryWhenReady();
+          startRecoveryAcceptanceWhenReady();
+        });
+    } else {
+      startRecoveryWhenReady();
+      startRecoveryAcceptanceWhenReady();
+    }
   })
   .catch(() => {
     closeGuardFailed = true;
@@ -19570,7 +19910,11 @@ window.nect = {
     const project = deserializeProject(text),
       activeDocument = activeCompositionDocument(project, project.compositions[0].id);
     if (hasVariableFonts(activeDocument))
-      return prepareOpenDocument(project).then(() => render(true));
+      return prepareOpenDocument(project).then(() => {
+        leaveProjectManager();
+        render(true);
+      });
+    leaveProjectManager();
     replaceDocument(project);
     render(true);
   },
