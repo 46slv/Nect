@@ -1837,6 +1837,76 @@ input[data-scrub-step].scrubbing {
   pointer-events: none;
 }
 
+.gradient-guide line {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.gradient-guide-halo {
+  stroke: #ffffff;
+  stroke-opacity: 0.9;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+.gradient-guide-line {
+  stroke: #17323f;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+.gradient-handle {
+  cursor: grab;
+}
+.gradient-handle.radius {
+  cursor: ew-resize;
+}
+.gradient-handle.angle {
+  cursor: crosshair;
+}
+.gradient-handle:active {
+  cursor: grabbing;
+}
+.gradient-handle.readonly {
+  cursor: not-allowed;
+}
+.gradient-handle-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+.gradient-handle-ring {
+  fill: #ffffff;
+  stroke: #17323f;
+  stroke-width: 1.75;
+  pointer-events: all;
+}
+.gradient-handle-dot {
+  fill: #17323f;
+  pointer-events: all;
+}
+.gradient-handle:hover .gradient-handle-ring {
+  stroke: #0b6e8f;
+}
+.gradient-handle.readonly .gradient-handle-ring {
+  fill: #f4f7f9;
+  stroke: #697683;
+  stroke-dasharray: 2 2;
+}
+.gradient-handle.readonly .gradient-handle-dot {
+  fill: #697683;
+}
+.gradient-handle text {
+  font:
+    11px system-ui,
+    sans-serif;
+  fill: #17323f;
+  stroke: #ffffff;
+  stroke-width: 3;
+  paint-order: stroke;
+  pointer-events: none;
+}
+.gradient-handle.readonly text {
+  fill: #697683;
+}
+
 .character-typography {
   border-top: 1px solid var(--border, #444);
   padding-top: 8px;

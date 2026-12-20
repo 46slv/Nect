@@ -886,6 +886,8 @@ import {
 } from './artwork-creation.js';
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
 import { resolveArtworkQuickControls } from './artwork-quick-controls.js';
+import { isGradientFill } from './artwork-gradient.js';
+import { resolveGradientHandles, dragGradientHandle } from './gradient-handles.js';
 import { formatEyedropperPick, resolveEyedropperTarget, sampleArtworkPaint } from './eyedropper.js';
 import { artworkAlignments } from './artwork-alignment.js';
 import { artworkDistributions } from './artwork-distribution.js';
@@ -8608,9 +8610,66 @@ function moveTangentCircle(event) {
   if (updateCanvasGesture(d.target, { value })) updateCanvas(true);
 }
 
+function gradientHandleContext(layer = displayLayer()) {
+  if (penDraft || characterEdit || canvasTextEdit) return null;
+  if (!['select', 'direct'].includes(tool)) return null;
+  if (!layer || !layerShown(layer)) return null;
+  const artworkSelected =
+    artworkTarget === layer.id && artworkSelection.size === 1 && artworkSelection.has(layer.id);
+  const selectedNodeId =
+    !artworkTarget && selection.size === 1 && selection.has(selected) ? selected : null;
+  if (!artworkSelected && !selectedNodeId) return null;
+  const resolved = resolveGradientHandles(layer, {
+    selectedNodeId,
+    artworkTarget: artworkSelected ? layer.id : null,
+    zoom: canvasScale(),
+  });
+  return resolved.supported ? resolved : null;
+}
+function gradientOverlay() {
+  const resolved = gradientHandleContext();
+  if (!resolved) return '';
+  const scale = canvasScale(),
+    guides = resolved.guides
+      .map(
+        (guide) =>
+          `<g class="gradient-guide" pointer-events="none"><line class="gradient-guide-halo" x1="${guide.from[0]}" y1="${guide.from[1]}" x2="${guide.to[0]}" y2="${guide.to[1]}"/><line class="gradient-guide-line" x1="${guide.from[0]}" y1="${guide.from[1]}" x2="${guide.to[0]}" y2="${guide.to[1]}"/></g>`,
+      )
+      .join(''),
+    handles = resolved.handles
+      .map((handle) => {
+        const [x, y] = handle.position,
+          hint = ['start', 'end', 'angle'].includes(handle.kind)
+            ? 'Drag to adjust; Shift snaps 15°; Alt bypasses snap'
+            : handle.kind === 'radius'
+              ? 'Drag to adjust radius; Alt bypasses snap'
+              : 'Drag to reposition; Alt bypasses snap';
+        return `<g class="gradient-handle ${esc(handle.kind)}${handle.editable ? '' : ' readonly'}" data-gradient-handle="${esc(handle.kind)}" data-gradient-node="${esc(resolved.nodeId)}" data-gradient-layer="${esc(resolved.layerId)}" data-gradient-editable="${handle.editable}" aria-label="${esc(`${handle.label} gradient handle${handle.editable ? '' : ' (read-only)'}`)}" transform="translate(${x} ${y})"><title>${esc(handle.editable ? `${handle.label} · ${resolved.type} · ${hint}` : `${handle.label} · ${resolved.type} · Read-only: ${handle.reason}`)}</title><g transform="scale(${1 / scale})"><circle class="gradient-handle-hit" r="14"/><circle class="gradient-handle-ring" r="7.5"/><circle class="gradient-handle-dot" r="3.2"/><text x="13" y="4">${esc(handle.label)}</text></g></g>`;
+      })
+      .join('');
+  return `<g class="gradient-handles" data-gradient-overlay data-gradient-source="${esc(resolved.source)}" data-gradient-node="${esc(resolved.nodeId)}" data-gradient-layer="${esc(resolved.layerId)}" data-gradient-type="${esc(resolved.type)}">${guides}${handles}</g>`;
+}
+// Keep visible parameter fields synchronized while a gradient handle previews
+// in the detached gesture document. Node cards and Quick Properties both use
+// the same `.field[data-node][data-key]` contract.
+function syncGradientParameterControls(nodeId, key, value, nodeType) {
+  const parts = Array.isArray(value) ? value : [value],
+    fullPrecision = ['Radial Gradient Fill', 'Angular Gradient Fill'].includes(nodeType);
+  for (const row of app.querySelectorAll('.field[data-node][data-key]')) {
+    if (row.dataset.node !== nodeId || row.dataset.key !== key) continue;
+    for (const input of row.querySelectorAll('input[data-value][data-axis]')) {
+      const axis = Number(input.dataset.axis),
+        next = parts[axis];
+      if (!Number.isInteger(axis) || axis < 0 || axis >= parts.length || !Number.isFinite(next))
+        continue;
+      input.value = fullPrecision ? String(next) : next.toFixed(3);
+    }
+  }
+}
 function canvasOverlay(n, result) {
   if (canvasTextEdit) return canvasTextOverlay(result);
   if (characterEdit) return characterOverlay(result);
+  const gradient = gradientOverlay();
   if (artworkTarget) {
     return (
       [...artworkSelection]
@@ -8623,10 +8682,13 @@ function canvasOverlay(n, result) {
           const b = pathBounds(r.path);
           return `<rect class="guide artwork-selection" data-artwork-selection="${esc(id)}" x="${b[0][0]}" y="${b[1][0]}" width="${b[0][2] - b[0][0]}" height="${b[1][2] - b[1][0]}" stroke-dasharray="5 4"/>`;
         })
-        .join('') + textWrapResizeOverlay(result)
+        .join('') +
+      gradient +
+      textWrapResizeOverlay(result)
     );
   }
   if (!n || !layerShown(current()) || n.bypassed) return '';
+  if (isGradientFill(n)) return gradient;
   if (n.type === 'Tangent Path') {
     if (tool === 'pen') return '';
     const doc = displayDocument();
@@ -8960,7 +9022,7 @@ function fitCanvas() {
   updateNavigation();
   // Keep screen-sized handles and their hit targets atomic with the new view scale.
   // Only the SVG changes; graph/input drafts and focus stay intact.
-  if (selectedNode() && scaleChanged) updateCanvas(true);
+  if ((selectedNode() || artworkTarget) && scaleChanged) updateCanvas(true);
 }
 function zoomCanvas(next, clientX, clientY) {
   const r = document.querySelector('.artboard').getBoundingClientRect();
@@ -16867,6 +16929,60 @@ app.addEventListener('pointerdown', (e) => {
     return;
   }
   if (!stage || wiring) return;
+  const gradientHandleElement = e.target.closest('[data-gradient-handle]');
+  if (gradientHandleElement && e.button === 0 && !control) {
+    e.preventDefault();
+    if (!['select', 'direct'].includes(tool) || session.hasGesture) return;
+    const resolved = gradientHandleContext(),
+      kind = gradientHandleElement.dataset.gradientHandle,
+      handle = resolved?.handles.find((entry) => entry.kind === kind);
+    if (
+      !resolved ||
+      !handle ||
+      resolved.nodeId !== gradientHandleElement.dataset.gradientNode ||
+      resolved.layerId !== gradientHandleElement.dataset.gradientLayer
+    ) {
+      render();
+      return;
+    }
+    stage.focus({ preventScroll: true });
+    if (!handle.editable) {
+      notify(handle.reason || `${handle.label} is read-only`, true);
+      return;
+    }
+    const matrix = stage.querySelector('.artboard')?.getScreenCTM?.(),
+      screen = matrix
+        ? new DOMPoint(handle.position[0], handle.position[1]).matrixTransform(matrix)
+        : null,
+      grabOffset =
+        screen && Number.isFinite(screen.x) && Number.isFinite(screen.y)
+          ? [e.clientX - screen.x, e.clientY - screen.y]
+          : [0, 0];
+    drag = {
+      type: 'gradient-handle',
+      kind: handle.kind,
+      key: handle.key,
+      nodeId: resolved.nodeId,
+      nodeType: resolved.type,
+      layerId: resolved.layerId,
+      resolved,
+      grabOffset,
+      start: canvasPoint(e),
+      startClient: [e.clientX, e.clientY],
+      selectionIdentity: JSON.stringify([
+        activeLayer,
+        selected,
+        artworkTarget,
+        [...selection].sort(),
+        [...artworkSelection].sort(),
+      ]),
+      pointerId: e.pointerId,
+      capture: stage,
+      started: false,
+    };
+    stage.setPointerCapture?.(e.pointerId);
+    return;
+  }
   const tangentHandle = e.target.closest('[data-tangent-handle]');
   if (tool !== 'pen' && tangentHandle && e.button === 0) {
     e.preventDefault();
@@ -17666,6 +17782,69 @@ function movePointer(e) {
     return;
   }
   if (!drag || (drag.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+  if (drag.type === 'gradient-handle') {
+    const layer = current(),
+      node = layer?.nodes?.find((entry) => entry.id === drag.nodeId),
+      q = node?.params?.[drag.key],
+      handle = drag.resolved?.handles.find((entry) => entry.kind === drag.kind),
+      identity = JSON.stringify([
+        activeLayer,
+        selected,
+        artworkTarget,
+        [...selection].sort(),
+        [...artworkSelection].sort(),
+      ]);
+    if (
+      current().id !== drag.layerId ||
+      node?.id !== drag.nodeId ||
+      node.bypassed ||
+      current().locked ||
+      node.locked === true ||
+      !layerShown(current()) ||
+      !q ||
+      q.locked ||
+      q.source ||
+      q.expression ||
+      !handle?.editable ||
+      identity !== drag.selectionIdentity
+    ) {
+      cancelInteraction();
+      return;
+    }
+    if (
+      !drag.started &&
+      Math.hypot(e.clientX - drag.startClient[0], e.clientY - drag.startClient[1]) < 3
+    )
+      return;
+    const pointer = canvasPoint({
+        clientX: e.clientX - (drag.grabOffset?.[0] || 0),
+        clientY: e.clientY - (drag.grabOffset?.[1] || 0),
+      }),
+      next = dragGradientHandle(drag.resolved, drag.kind, pointer, {
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      });
+    if (!next) return;
+    if (
+      !updateCanvasGesture(
+        { kind: 'parameter', layerId: drag.layerId, nodeId: drag.nodeId, key: drag.key },
+        { value: next.value },
+      )
+    )
+      return;
+    drag.started = true;
+    drag.lastValue = next.value;
+    drag.lastPointer = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      pointerId: e.pointerId,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+    };
+    syncGradientParameterControls(drag.nodeId, drag.key, next.value, drag.nodeType);
+    updateCanvas();
+    return;
+  }
   if (drag.type === 'tangent-circle') {
     moveTangentCircle(e);
     return;
@@ -19195,6 +19374,15 @@ for (const type of ['keydown', 'keyup'])
     drag.snapBypass = e.ctrlKey || e.metaKey;
     if (drag.started) moveGraphNodes();
   });
+for (const type of ['keydown', 'keyup'])
+  document.addEventListener(type, (e) => {
+    if (drag?.type !== 'gradient-handle' || !['Shift', 'Alt'].includes(e.key)) return;
+    if (drag.lastPointer) {
+      drag.lastPointer.shiftKey = e.shiftKey;
+      drag.lastPointer.altKey = e.altKey;
+      movePointer({ ...drag.lastPointer, shiftKey: e.shiftKey, altKey: e.altKey });
+    }
+  });
 document.addEventListener('keydown', (e) => {
   if (drag?.behavior && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
@@ -19390,6 +19578,7 @@ document.addEventListener('keydown', (e) => {
       'remap',
       'transform',
       'object-resize',
+      'gradient-handle',
       'point-handles',
       'path-unit',
     ].includes(drag?.type) &&
@@ -19401,7 +19590,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (
     (artworkDrag() && e.key === 'Delete') ||
-    ['transform', 'object-resize', 'point-handles', 'path-unit'].includes(drag?.type)
+    ['transform', 'object-resize', 'gradient-handle', 'point-handles', 'path-unit'].includes(
+      drag?.type,
+    )
   ) {
     // A pending direct manipulation owns its document snapshot. Do not let
     // Delete interleave a second document action. Transform handles also block
