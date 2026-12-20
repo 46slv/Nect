@@ -110,6 +110,8 @@ export function resolveEyedropperTarget(layer, { mode } = {}) {
   }
   const descriptor = mode === 'fill' ? quick.fill : quick.stroke,
     label = mode === 'fill' ? 'Fill' : 'Stroke';
+  if (mode === 'fill' && quick.gradient)
+    return unsupported('gradient-fill', 'Gradient fills cannot be picked; click a solid fill.');
   if (!descriptor)
     return unsupported(
       mode === 'fill' ? 'no-fill' : 'no-stroke',

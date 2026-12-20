@@ -1,4 +1,5 @@
 import { resolveArtworkMoveTarget } from './artwork-move-target.js';
+import { gradientCoordinateKeys } from './artwork-gradient.js';
 
 // Selection is editor state. The document keeps its independent layer graphs.
 export function resolveArtworkMoveSelection(doc, layerIds, options = {}) {
@@ -78,13 +79,63 @@ export function translateArtworkMoves(doc, moves) {
       const next = value.map((v, axis) => v + delta[axis]);
       if (!next.every(Number.isFinite))
         throw Error('Artwork translation must keep every position finite');
-      plan.push({ input: inputs[i], next, target: t, pointIndex: batch ? i : null });
+      plan.push({
+        input: inputs[i],
+        next,
+        target: t,
+        pointIndex: batch ? i : null,
+        gradientKey: null,
+      });
+    }
+    if (t.gradient !== undefined) {
+      const descriptor = t.gradient;
+      if (
+        !descriptor ||
+        typeof descriptor !== 'object' ||
+        typeof descriptor.nodeId !== 'string' ||
+        typeof descriptor.type !== 'string' ||
+        !Array.isArray(descriptor.parameters)
+      )
+        throw Error('Artwork gradient target is unavailable');
+      const gradient = l.nodes.find((node) => node.id === descriptor.nodeId);
+      if (!gradient || gradient.type !== descriptor.type)
+        throw Error('Artwork gradient target changed');
+      const keys = gradientCoordinateKeys(gradient.type);
+      if (
+        descriptor.parameters.length !== keys.length ||
+        descriptor.parameters.some((parameter, index) => parameter?.key !== keys[index])
+      )
+        throw Error('Artwork gradient target changed');
+      for (const [index, key] of keys.entries()) {
+        const value = descriptor.parameters[index].value,
+          input = gradient.params?.[key];
+        if (
+          !input ||
+          !Array.isArray(value) ||
+          value.length !== 2 ||
+          !Number.isFinite(value[0]) ||
+          !Number.isFinite(value[1])
+        )
+          throw Error('Artwork gradient translation needs every finite starting position');
+        const next = value.map((v, axis) => v + delta[axis]);
+        if (!next.every(Number.isFinite))
+          throw Error('Artwork translation must keep every position finite');
+        plan.push({
+          input,
+          next,
+          target: t,
+          pointIndex: null,
+          gradientKey: key,
+          gradientNodeId: gradient.id,
+        });
+      }
     }
   }
   // JSON has no object aliases, but a programmatic caller can share a
   // descriptor or any of its parents with other artwork or metadata. If a
-  // Boolean is selected, detach every edited path after the whole preflight.
-  if (moves.some(({ target }) => target.canvasOnly))
+  // Boolean or gradient is selected, detach every edited node/parameter after
+  // the whole preflight.
+  if (moves.some(({ target }) => target.canvasOnly || target.gradient)) {
     for (const { target } of moves) {
       const layerIndex = doc.layers.findIndex((layer) => layer.id === target.layerId);
       const originalLayer = doc.layers[layerIndex];
@@ -102,13 +153,32 @@ export function translateArtworkMoves(doc, moves) {
       }
       const copiedLayer = { ...originalLayer, nodes: [...originalLayer.nodes] };
       copiedLayer.nodes[nodeIndex] = copiedNode;
+      let copiedGradient = null;
+      if (target.gradient) {
+        const gradientIndex = originalLayer.nodes.findIndex(
+          (node) => node.id === target.gradient.nodeId,
+        );
+        const originalGradient = originalLayer.nodes[gradientIndex];
+        copiedGradient = { ...originalGradient, params: { ...originalGradient.params } };
+        for (const key of gradientCoordinateKeys(originalGradient.type))
+          copiedGradient.params[key] = { ...originalGradient.params[key] };
+        copiedLayer.nodes[gradientIndex] = copiedGradient;
+      }
       doc.layers = [...doc.layers];
       doc.layers[layerIndex] = copiedLayer;
-      for (const entry of plan.filter((entry) => entry.target === target))
-        entry.input =
-          entry.pointIndex === null
-            ? copiedNode.params[target.parameter]
-            : copiedNode.points[entry.pointIndex].position;
+      for (const entry of plan.filter((entry) => entry.target === target)) {
+        if (entry.gradientKey !== null) {
+          const gradientIndex = copiedLayer.nodes.findIndex(
+            (node) => node.id === entry.gradientNodeId,
+          );
+          entry.input = copiedLayer.nodes[gradientIndex].params[entry.gradientKey];
+        } else
+          entry.input =
+            entry.pointIndex === null
+              ? copiedNode.params[target.parameter]
+              : copiedNode.points[entry.pointIndex].position;
+      }
     }
+  }
   for (const { input, next } of plan) input.value = next;
 }

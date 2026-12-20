@@ -322,9 +322,28 @@ test('unsupported, malformed, cross-source and invalid asset documents fail atom
     mutate(f);
     assert.doesNotThrow(() => unchangedReject(f), name);
   }
-  for (const kind of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Path Remap']) {
+  for (const kind of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill']) {
     const f = duplicationDocument(),
-      n = node(kind);
+      source = node(kind);
+    f.layer.nodes[2] = source;
+    source.params.path.source = f.generator.id;
+    f.output.params.path.source = source.id;
+    assert.equal(supported(f).supported, true, kind);
+    const before = structuredClone(f.doc),
+      staged = stageArtworkDuplicate(f.doc, f.layer.id, options),
+      copied = staged.layer.nodes.find((n) => n.type === kind),
+      copiedOutput = staged.layer.nodes.find((n) => n.id === staged.layer.output);
+    assert.deepEqual(f.doc, before, `${kind} staging is pure`);
+    const copiedGenerator = staged.layer.nodes.find((n) => n.type === 'Rectangle');
+    assert.equal(copied.params.path.source, copiedGenerator.id, `${kind} path remapped`);
+    assert.notEqual(copiedGenerator.id, f.generator.id, `${kind} node identity fresh`);
+    assert.equal(copiedOutput.params.path.source, copied.id);
+    for (const [key, parameter] of Object.entries(source.params))
+      if (key !== 'path') assert.deepEqual(copied.params[key], parameter, `${kind} ${key}`);
+  }
+  {
+    const f = duplicationDocument(),
+      n = node('Path Remap');
     f.layer.nodes[2] = n;
     n.params.path.source = f.generator.id;
     f.output.params.path.source = n.id;

@@ -26,6 +26,8 @@ export function unsupportedLayer(doc, kind) {
     [shape, paint, output] = layer.nodes;
   if (kind === 'gradient') {
     const gradient = node('Linear Gradient Fill', ...paint.position);
+    // A driven gradient coordinate keeps this fixture outside the move capsule.
+    gradient.params.start.expression = '10; 20';
     layer.nodes[1] = gradient;
     output.params.path.source = gradient.id;
     connect(layer, shape.id, gradient.id, 'path');

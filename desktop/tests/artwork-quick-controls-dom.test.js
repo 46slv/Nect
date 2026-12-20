@@ -391,20 +391,20 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
       await click('[data-action="undo"]');
       assert.equal(saved(), start, 'Undo walks back through duplicate and nudge in single steps');
 
-      // Gradient retains the same one-line failure for Duplicate and Move.
-      const gradientDoc = artworkDoc(),
-        gradient = node('Linear Gradient Fill', 650, 260);
-      gradientDoc.layer.nodes = [gradientDoc.generator, gradient, gradientDoc.output];
-      gradient.params.path.source = gradientDoc.generator.id;
-      gradientDoc.output.params.path.source = gradient.id;
-      load(gradientDoc.doc);
-      selectLayer(gradientDoc.layer.id);
+      // Repeater retains the same one-line failure for Duplicate and Move.
+      const repeaterDoc = artworkDoc(),
+        repeater = node('Geometry Repeater', 650, 260);
+      repeaterDoc.layer.nodes.push(repeater);
+      connect(repeaterDoc.layer, repeaterDoc.generator.id, repeater.id, 'path');
+      connect(repeaterDoc.layer, repeater.id, repeaterDoc.fill.id, 'path');
+      load(repeaterDoc.doc);
+      selectLayer(repeaterDoc.layer.id);
       const duplicateStatus = $('.artwork-duplicate-status'),
         moveStatus = $('.artwork-move-status');
       assert.equal(moveStatus.hidden, false);
-      assert.equal(
+      assert.match(
         moveStatus.textContent,
-        'Whole-artwork movement through an artboard-space gradient is not supported.',
+        /Whole-artwork Move supports direct Curve, shape or unattached Text artwork/,
       );
       assert.equal(duplicateStatus.hidden, true, 'shared reason is shown once');
       assert.equal(
@@ -419,26 +419,26 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
     'unsupported routes show one-line reasons and Select node in graph transfers to the exact node',
     () => {
       const f = artworkDoc(),
-        gradient = node('Linear Gradient Fill', 650, 260);
-      f.layer.nodes.push(gradient);
-      connect(f.layer, f.generator.id, gradient.id, 'path');
-      connect(f.layer, gradient.id, f.output.id, 'path');
+        repeater = node('Geometry Repeater', 650, 260);
+      f.layer.nodes.push(repeater);
+      connect(f.layer, f.generator.id, repeater.id, 'path');
+      connect(f.layer, repeater.id, f.fill.id, 'path');
       load(f.doc);
       selectLayer(f.layer.id);
       assert.equal(ui().activeLayer, f.layer.id);
       const fallback = $('.inspector-body [data-quick-controls="unsupported"]');
       assert.ok(fallback);
       assert.equal($('.artwork-duplicate-status').hidden, true);
-      assert.equal(
+      assert.match(
         $('.artwork-move-status').textContent,
-        'Whole-artwork movement through an artboard-space gradient is not supported.',
+        /Whole-artwork Move supports direct Curve, shape or unattached Text artwork/,
       );
       const reason = fallback.querySelector('.artwork-quick-reason').textContent;
-      assert.match(reason, /Gradient Fill is not supported in Quick Properties\./);
+      assert.match(reason, /Geometry Repeater is not supported in Quick Properties\./);
       assert.doesNotMatch(reason, /\n/);
       const button = fallback.querySelector('[data-select-artwork-node]');
       assert.ok(button);
-      assert.equal(button.dataset.selectArtworkNode, gradient.id);
+      assert.equal(button.dataset.selectArtworkNode, repeater.id);
       assert.equal(button.dataset.quickLayer, f.layer.id);
       assert.equal(button.textContent, 'Select node in graph');
       assert.equal(field(f.generator.id, 'size'), null, 'no quick fields in fallback');
@@ -449,18 +449,159 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
       $('.inspector-body [data-select-artwork-node]').click();
       flush();
       assert.equal(ui().artworkTarget, null);
-      assert.equal(ui().selected, gradient.id);
+      assert.equal(ui().selected, repeater.id);
       assert.equal(ui().activeLayer, f.layer.id);
       assert.equal(ui().selection.length, 1);
-      assert.equal($('.node.selected')?.dataset.id, gradient.id);
-      assert.equal($('.inspector-node-title')?.textContent, gradient.name);
+      assert.equal($('.node.selected')?.dataset.id, repeater.id);
+      assert.equal($('.inspector-node-title')?.textContent, repeater.name);
       assert.equal(document.activeElement, $('.graph-scroll'));
       assert.equal($('.inspector-body [data-quick-controls]'), null);
       document.querySelector('.inspector-body').append(stale);
       stale.click();
       flush();
-      assert.equal(ui().selected, gradient.id, 'stale button stays inert');
+      assert.equal(ui().selected, repeater.id, 'stale button stays inert');
       assert.equal(ui().artworkTarget, null);
+    },
+  );
+
+  await t.test(
+    'gradient artwork exposes Geometry, Gradient and Stroke, edits color in place and hands driven gradients to the graph',
+    async () => {
+      const gradientDoc = () => {
+        const doc = blankDocument();
+        doc.width = 960;
+        doc.height = 540;
+        doc.layers[0].name = 'Gradient card';
+        const layer = doc.layers[0],
+          generator = node('Rectangle', 40, 50),
+          gradient = node('Linear Gradient Fill', 650, 50),
+          stroke = node('Stroke', 650, 200),
+          output = node('Output', 940, 50);
+        generator.params.center.value = [480, 270];
+        generator.params.size.value = [320, 180];
+        gradient.params.start.value = [320, 200];
+        gradient.params.end.value = [640, 340];
+        gradient.params.startColor.value = { hex: '#ff6b35', alpha: 1 };
+        gradient.params.endColor.value = { hex: '#6554c0', alpha: 1 };
+        stroke.params.color.value = { hex: '#f4a261', alpha: 1 };
+        stroke.params.width.value = 6;
+        layer.nodes = [generator, gradient, stroke, output];
+        layer.output = output.id;
+        connect(layer, generator.id, gradient.id, 'path');
+        connect(layer, gradient.id, stroke.id, 'path');
+        connect(layer, stroke.id, output.id, 'path');
+        return { doc, layer, generator, gradient, stroke, output };
+      };
+      const f = gradientDoc();
+      load(f.doc);
+      selectLayer(f.layer.id);
+      assert.equal(ui().artworkTarget, f.layer.id);
+      assert.equal($('[data-duplicate-artwork]').disabled, false);
+      assert.equal($('.artwork-duplicate-status').textContent, '');
+      assert.equal($('.artwork-move-status').textContent, 'Drag artwork to move');
+      const quick = $('.inspector-body [data-quick-controls="supported"]');
+      assert.ok(quick);
+      assert.deepEqual(
+        $$('.inspector-body [data-quick-section]').map((section) => section.dataset.quickSection),
+        ['geometry', 'gradient', 'stroke'],
+      );
+      const gradientSection = quickSection('gradient');
+      assert.equal(gradientSection.dataset.quickGradientType, 'Linear Gradient Fill');
+      assert.equal(gradientSection.querySelector('h4').textContent, 'Gradient');
+      assert.ok(field(f.generator.id, 'size'));
+      assert.ok(field(f.gradient.id, 'startColor'));
+      assert.ok(field(f.gradient.id, 'endColor'));
+      assert.equal(field(f.gradient.id, 'startColor').dataset.type, 'Color');
+      assert.equal(field(f.stroke.id, 'width').querySelector('[data-value]').value, '6');
+
+      const initial = ui(),
+        start = saved();
+      const swatch = field(f.gradient.id, 'startColor').querySelector('[data-hsl-picker-open]');
+      swatch.click();
+      flush();
+      assert.ok($('[data-hsl-plane]'), 'HSL popover opens from Quick Properties Gradient');
+      const hex = $('[data-hsl-hex]');
+      hex.value = '#2a9d8f';
+      hex.dispatchEvent(new win.Event('change', { bubbles: true }));
+      await tick();
+      flush();
+      $('[data-hsl-close]').click();
+      flush();
+      assert.deepEqual(
+        win.nect.document.layers
+          .find((layer) => layer.id === f.layer.id)
+          .nodes.find((entry) => entry.id === f.gradient.id).params.startColor.value,
+        { hex: '#2a9d8f', alpha: 1 },
+      );
+      assert.equal(ui().past, initial.past + 1, 'one gradient color commit is one Undo');
+      assert.equal(ui().artworkTarget, f.layer.id);
+      const edited = saved();
+      await click('[data-action="undo"]');
+      assert.equal(saved(), start, 'one Undo restores the gradient color');
+      await click('[data-action="redo"]');
+      assert.equal(saved(), edited);
+
+      // Arrow nudge moves the shape and gradient coordinates as one Undo step.
+      const beforeMove = saved(),
+        pastBefore = ui().past;
+      const e = new win.KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key: 'ArrowRight',
+      });
+      $('.canvas-stage').dispatchEvent(e);
+      flush();
+      assert.equal(e.defaultPrevented, true);
+      assert.equal(ui().past, pastBefore + 1, 'gradient move is one Undo');
+      const movedLayer = win.nect.document.layers.find((layer) => layer.id === f.layer.id);
+      assert.deepEqual(
+        movedLayer.nodes.find((n) => n.id === f.gradient.id).params.start.value,
+        [321, 200],
+      );
+      assert.deepEqual(
+        movedLayer.nodes.find((n) => n.id === f.gradient.id).params.end.value,
+        [641, 340],
+      );
+      await click('[data-action="undo"]');
+      assert.equal(saved(), beforeMove);
+
+      // Duplicate in place copies the gradient route in one Undo step.
+      const beforeDuplicate = saved(),
+        prior = ui();
+      await click('[data-duplicate-artwork]');
+      assert.equal(ui().past, prior.past + 1, 'gradient Duplicate in place is one Undo');
+      const copy = win.nect.document.layers.find((layer) => layer.id === ui().artworkTarget);
+      assert.ok(copy.nodes.some((entry) => entry.type === 'Linear Gradient Fill'));
+      assert.equal(
+        copy.nodes.find((entry) => entry.type === 'Linear Gradient Fill').params.startColor.value
+          .hex,
+        '#2a9d8f',
+      );
+      await click('[data-action="undo"]');
+      assert.equal(saved(), beforeDuplicate);
+
+      // A driven gradient coordinate hands the exact node to the graph.
+      const driven = gradientDoc();
+      driven.gradient.params.start.expression = '10; 20';
+      load(driven.doc);
+      selectLayer(driven.layer.id);
+      const fallback = $('.inspector-body [data-quick-controls="unsupported"]');
+      assert.ok(fallback);
+      assert.match(
+        fallback.querySelector('.artwork-quick-reason').textContent,
+        /Linear Gradient Fill start coordinate has an expression\. Edit it in the graph\./,
+      );
+      assert.equal(
+        fallback.querySelector('[data-select-artwork-node]').dataset.selectArtworkNode,
+        driven.gradient.id,
+      );
+      assert.match($('.artwork-move-status').textContent, /has an expression/);
+      assert.equal($('[data-duplicate-artwork]').disabled, true);
+      fallback.querySelector('[data-select-artwork-node]').click();
+      flush();
+      assert.equal(ui().artworkTarget, null);
+      assert.equal(ui().selected, driven.gradient.id);
+      assert.equal($('.node.selected')?.dataset.id, driven.gradient.id);
     },
   );
 

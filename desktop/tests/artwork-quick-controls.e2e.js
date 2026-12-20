@@ -394,25 +394,16 @@ try {
   }
 
   // 5. Unsupported routes: one-line reason + Select node in graph.
-  for (const kind of ['gradient', 'repeater']) {
+  for (const kind of ['repeater']) {
     const doc = blankDocument(),
       added = appendArtwork(doc, 'Rectangle', { at: [480, 270], name: `${kind} artwork` }),
       layer = doc.layers.find((entry) => entry.id === added.layerId),
       [generator, fill, output] = layer.nodes,
-      unsupported = node(
-        kind === 'gradient' ? 'Linear Gradient Fill' : 'Geometry Repeater',
-        650,
-        50,
-      );
+      unsupported = node('Geometry Repeater', 650, 50);
     generator.params.size.value = [320, 200];
     layer.nodes.push(unsupported);
-    if (kind === 'gradient') {
-      connect(layer, generator.id, unsupported.id, 'path');
-      connect(layer, unsupported.id, output.id, 'path');
-    } else {
-      connect(layer, generator.id, unsupported.id, 'path');
-      connect(layer, unsupported.id, fill.id, 'path');
-    }
+    connect(layer, generator.id, unsupported.id, 'path');
+    connect(layer, unsupported.id, fill.id, 'path');
     await load(doc);
     await ensureWorkspacePanel(page, 'inspector');
     await selectOnCanvas(layer.id);
@@ -426,10 +417,7 @@ try {
       true,
       `${kind} duplicate status collapses into the shared reason`,
     );
-    assert.match(
-      await page.locator('.artwork-move-status').innerText(),
-      kind === 'gradient' ? /artboard-space gradient is not supported/ : /Whole-artwork Move/,
-    );
+    assert.match(await page.locator('.artwork-move-status').innerText(), /Whole-artwork Move/);
     const fallbackBox = await fallback.boundingBox(),
       viewport = page.viewportSize();
     assert.ok(
@@ -437,12 +425,7 @@ try {
       `${kind} Quick Properties fallback sits in the initial viewport`,
     );
     const reason = await fallback.locator('.artwork-quick-reason').innerText();
-    assert.match(
-      reason,
-      kind === 'gradient'
-        ? /Gradient Fill is not supported in Quick Properties\./
-        : /Geometry Repeater is not supported in Quick Properties\./,
-    );
+    assert.match(reason, /Geometry Repeater is not supported in Quick Properties\./);
     assert.doesNotMatch(reason, /\n/);
     assert.equal(await field(generator.id, 'size').count(), 0, `${kind} has no quick fields`);
     const before = await snapshot();

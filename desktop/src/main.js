@@ -2166,6 +2166,7 @@ function sameArtworkMove(target, expected) {
     target?.nodeId === expected.nodeId &&
     target?.parameter === expected.parameter &&
     target?.outputNodeId === expected.outputNodeId &&
+    JSON.stringify(target?.gradient) === JSON.stringify(expected.gradient) &&
     (target.kind !== 'curve-point-positions' ||
       (JSON.stringify(target.pointIds) === JSON.stringify(expected.pointIds) &&
         JSON.stringify(target.closed) === JSON.stringify(expected.closed))) &&
@@ -6926,6 +6927,10 @@ function artworkQuickControlsMarkup(layer) {
   if (quick.fill)
     sections.push(
       `<section class="artwork-quick-section" data-quick-section="fill"><h4>Fill</h4>${quick.fill.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
+    );
+  if (quick.gradient)
+    sections.push(
+      `<section class="artwork-quick-section" data-quick-section="gradient" data-quick-gradient-type="${esc(quick.gradient.type)}"><h4>Gradient</h4>${quick.gradient.fields.map((descriptor) => artworkQuickField(layer, descriptor)).join('')}</section>`,
     );
   if (quick.stroke) {
     const stroke = layer.nodes.find((candidate) => candidate.id === quick.stroke.nodeId);

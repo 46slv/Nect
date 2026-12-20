@@ -54,6 +54,10 @@ const loadFixture = (kind = 'simple') =>
       l.nodes.push(paint);
       connect(l, first.nodeId, paint.id, 'path');
       connect(l, paint.id, l.output, 'path');
+      const vector = node('Vector');
+      vector.params.value.value = [200, 200];
+      l.nodes.push(vector);
+      connect(l, vector.id, paint.id, 'start');
     } else if (kind === 'locked') l.locked = true;
     else if (kind === 'driven') {
       const v = node('Vector');
@@ -258,7 +262,7 @@ try {
       {
         repeater:
           /Whole-artwork Move supports direct Curve, shape or unattached Text artwork; shapes and Text may use one terminal Transform\./,
-        gradient: /artboard-space gradient is not supported/,
+        gradient: /Linear Gradient Fill start coordinate is connected to a source/,
         locked: /Unlock the artwork layer before moving it/,
         driven: /move parameter is connected to a source/,
       }[kind],

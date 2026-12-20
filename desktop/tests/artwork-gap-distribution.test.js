@@ -278,6 +278,7 @@ test('gap distribution revalidates all selected routes, cardinality, stored valu
       l.nodes.push(n);
       connect(l, l.nodes[0].id, n.id, 'path');
       connect(l, n.id, l.output, 'path');
+      n.params.start.expression = '10; 20';
     },
   };
   for (const [kind, block] of Object.entries(blocks)) {
