@@ -34,19 +34,40 @@ async function assertBorderSockets() {
           n = el.closest('.node').getBoundingClientRect();
         return r.x + r.width / 2 - (el.classList.contains('output') ? n.right : n.left);
       }),
-      wired: [...document.querySelectorAll('.graph .field.connected')]
-        .filter((el) => visible(el.querySelector('.input')))
-        .map((field) => {
-          const layer = window.nect.document.layers.find((l) =>
-            l.nodes.some((n) => n.id === field.dataset.node),
-          );
-          const n = layer.nodes.find((n) => n.id === field.dataset.node);
-          const q = n.params[field.dataset.key];
-          if (!q) return true; // Nested point fields are covered by the border assertion.
-          const from = document.querySelector(`.graph [data-source="${q.source}"]`);
-          const expected = [...center(from), ...center(field.querySelector('.input'))];
-          return wires.some((w) => w.every((v, i) => Math.abs(v - expected[i]) < 1));
-        }),
+      wired: [...document.querySelectorAll('.graph .field.connected')].map((field) => {
+        const layer = window.nect.document.layers.find((l) =>
+          l.nodes.some((n) => n.id === field.dataset.node),
+        );
+        const n = layer.nodes.find((n) => n.id === field.dataset.node);
+        const q = n.params[field.dataset.key];
+        if (!q) return true; // Nested point fields are covered by the border assertion.
+        const input = field.querySelector('.input');
+        if (!input) return true;
+        const nodeEl = field.closest('.node');
+        const from = document.querySelector(`.graph [data-source="${q.source}"]`);
+        if (!from) return false;
+        const box = (el) => el.getBoundingClientRect();
+        let end;
+        const closed = input.closest('details:not([open])');
+        if (nodeEl.classList.contains('collapsed')) {
+          const head = box(nodeEl.querySelector('.node-head'));
+          end = [head.left - origin.x, head.top + head.height / 2 - origin.y];
+        } else if (closed) {
+          const summary = box(closed.querySelector(':scope > summary'));
+          end = [summary.left - origin.x, summary.top + summary.height / 2 - origin.y];
+        } else {
+          const r = box(input);
+          if (!(r.width > 0 && r.height > 0)) return false;
+          end = [r.left + r.width / 2 - origin.x, r.top + r.height / 2 - origin.y];
+        }
+        const fromRect = box(from);
+        const expected = [
+          fromRect.left + fromRect.width / 2 - origin.x,
+          fromRect.top + fromRect.height / 2 - origin.y,
+          ...end,
+        ];
+        return wires.some((w) => w.every((v, i) => Math.abs(v - expected[i]) < 1));
+      }),
     };
   });
   assert.ok(geometry.offsets.length > 0);
