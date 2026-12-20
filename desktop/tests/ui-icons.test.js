@@ -12,6 +12,7 @@ test('workspace symbols are unique, font-independent, decorative SVGs', () => {
     'Polygon',
     'Star',
     'Text',
+    'eyedropper',
     'assets',
     'effects',
     'undo',
@@ -35,6 +36,8 @@ test('workspace symbols are unique, font-independent, decorative SVGs', () => {
   assert.doesNotMatch(workspaceIcon('colors'), /gradient/i);
   assert.match(workspaceIcon('direct'), /x="1" y="1" width="5.5"/);
   assert.match(workspaceIcon('select'), /fill="currentColor"/);
+  assert.match(workspaceIcon('eyedropper'), /m2 22 1-1h3l9-9/);
+  assert.match(workspaceIcon('eyedropper'), /m15 6 3\.4-3\.4/);
   assert.match(workspaceIcon('assets'), /cx="17.5"/);
   assert.notEqual(workspaceIcon('eye'), workspaceIcon('eye-off'));
   assert.match(workspaceIcon('eye-off'), /m2 2 20 20/);

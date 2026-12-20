@@ -886,6 +886,7 @@ import {
 } from './artwork-creation.js';
 import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-multi-move.js';
 import { resolveArtworkQuickControls } from './artwork-quick-controls.js';
+import { formatEyedropperPick, resolveEyedropperTarget, sampleArtworkPaint } from './eyedropper.js';
 import { artworkAlignments } from './artwork-alignment.js';
 import { artworkDistributions } from './artwork-distribution.js';
 import { artworkGapDistributions } from './artwork-gap-distribution.js';
@@ -6808,7 +6809,63 @@ function updatePngExportPreview() {
   const button = app.querySelector('[data-action="export-png"]');
   if (button) button.disabled = !preview.size;
 }
+function eyedropperHitLayer(event) {
+  const direct = event.target?.closest?.('[data-layer]')?.dataset.layer;
+  if (direct) return direct;
+  if (typeof document.elementsFromPoint !== 'function') return null;
+  try {
+    for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+      const id = element.closest?.('[data-layer]')?.dataset.layer;
+      if (id) return id;
+    }
+  } catch {
+    // Synthetic DOMs without layout simply fall back to the direct hit target.
+  }
+  return null;
+}
+function pickEyedropper(event) {
+  const mode = event.shiftKey ? 'stroke' : 'fill',
+    doc = history.doc,
+    focusStage = () => document.querySelector('.canvas-stage')?.focus({ preventScroll: true }),
+    fail = (reason) => {
+      notify(reason, true);
+      focusStage();
+      return false;
+    };
+  const layerId = eyedropperHitLayer(event),
+    sampleLayer = layerId ? doc.layers.find((layer) => layer.id === layerId) : null;
+  if (!sampleLayer || !layerShown(sampleLayer))
+    return fail(
+      mode === 'fill'
+        ? 'Eyedropper: click a visible shape to pick its fill.'
+        : 'Eyedropper: Shift-click a visible shape to pick its stroke.',
+    );
+  const evaluated = evaluate(sampleLayer, fonts, doc.imageAssets, doc);
+  if (evaluated.error) return fail(`Cannot sample ${sampleLayer.name}: ${evaluated.error}`);
+  const sample = sampleArtworkPaint(evaluated.path, { mode });
+  if (!sample.ok) return fail(sample.reason);
+  if (!artworkTarget || artworkSelection.size !== 1 || !artworkSelection.has(artworkTarget))
+    return fail('Select one artwork layer to apply the picked color.');
+  const targetLayer = doc.layers.find((layer) => layer.id === artworkTarget);
+  if (!targetLayer) return fail('Select one artwork layer to apply the picked color.');
+  const target = resolveEyedropperTarget(targetLayer, { mode });
+  if (!target.ok) return fail(target.reason);
+  const result = commandChange(
+    'set-parameter',
+    {
+      layerId: target.layerId,
+      nodeId: target.nodeId,
+      key: target.key,
+      value: { hex: sample.hex, alpha: sample.alpha },
+    },
+    formatEyedropperPick(mode, sample),
+  );
+  focusStage();
+  return !!result;
+}
 function canvasSelectionHintMarkup(n, l, move) {
+  if (tool === 'eyedropper')
+    return '<div class="canvas-selection-hint"><span>Eyedropper</span><span aria-hidden="true">·</span><span>Click fill · Shift-click stroke</span></div>';
   if (tool !== 'pen' && artworkTarget) {
     const target = artworkSelection.size > 1 ? `${artworkSelection.size} selected` : esc(l.name);
     const operation =
@@ -7305,6 +7362,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     ['Polygon', 'Add Polygon'],
     ['Star', 'Add Star'],
     ['Text', 'Horizontal Text'],
+    ['eyedropper', 'Eyedropper (I)'],
   ]
     .map(
       ([id, label]) =>
@@ -7312,7 +7370,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     )
     .join(
       '',
-    )}</nav><main class="middle"><div class="canvas-wrap"><div class="canvas-toolbar" role="toolbar" aria-label="Artboard view"><div class="canvas-toolbar-group" role="group" aria-label="Zoom"><button data-action="zoom-out" aria-label="Artboard zoom out" title="Zoom out (−)">−</button><output data-zoom="canvas" aria-label="Artboard zoom"></output><button data-action="zoom-in" aria-label="Artboard zoom in" title="Zoom in (+)">+</button><button data-action="fit" title="Fit artboard (Shift+1)">Fit artboard</button><button data-action="actual-size" title="Actual size: one document unit per CSS pixel (Ctrl/Cmd+1)">100%</button></div><div class="canvas-toolbar-group" role="group" aria-label="Editing aids"><button data-action="snap" class="${aids.snap ? 'active' : ''}" aria-pressed="${aids.snap}" title="Snap to enabled guides, artwork, artboard, grid and 45° directions; hold Alt to bypass">Snap</button><button data-action="align-panel" aria-pressed="${workspacePanels.active.right === 'align'}" title="Show alignment panel">Align</button></div><div class="canvas-toolbar-group" role="group" aria-label="Grid and guides"><button data-action="grid-panel" aria-expanded="${gridOpen}">Grid</button><button data-action="layout-panel" aria-expanded="${layoutOpen}">Layout Grid</button><button data-action="guides-panel" aria-expanded="${guidesOpen}">Guides</button></div><span data-artboard-size aria-label="Artboard size">${formatDocumentLength(doc.width, artboardUnit)} &#215; ${formatDocumentLength(doc.height, artboardUnit)} ${artboardUnit}</span>${penDraft ? '<button data-pen-finish>Finish path</button><button data-pen-cancel>Cancel path</button>' : ''}</div>${gridPanel()}${layoutOpen ? `<section class="guides-panel" aria-label="Layout Grid">${layoutPanel()}</section>` : ''}${guidesPanel()}<div class="canvas-stage" tabindex="0" aria-label="Artboard viewport" aria-describedby="canvas-navigation-hint" title="Wheel: pan · Alt or Ctrl/Cmd+wheel: zoom · Space or middle drag: pan; Select blank drag: bounds overlap; Shift adds"><svg class="artboard" viewBox="0 0 ${doc.width} ${doc.height}" aria-label="Artwork canvas">${gridOverlay()}${results
+    )}</nav><main class="middle"><div class="canvas-wrap"><div class="canvas-toolbar" role="toolbar" aria-label="Artboard view"><div class="canvas-toolbar-group" role="group" aria-label="Zoom"><button data-action="zoom-out" aria-label="Artboard zoom out" title="Zoom out (−)">−</button><output data-zoom="canvas" aria-label="Artboard zoom"></output><button data-action="zoom-in" aria-label="Artboard zoom in" title="Zoom in (+)">+</button><button data-action="fit" title="Fit artboard (Shift+1)">Fit artboard</button><button data-action="actual-size" title="Actual size: one document unit per CSS pixel (Ctrl/Cmd+1)">100%</button></div><div class="canvas-toolbar-group" role="group" aria-label="Editing aids"><button data-action="snap" class="${aids.snap ? 'active' : ''}" aria-pressed="${aids.snap}" title="Snap to enabled guides, artwork, artboard, grid and 45° directions; hold Alt to bypass">Snap</button><button data-action="align-panel" aria-pressed="${workspacePanels.active.right === 'align'}" title="Show alignment panel">Align</button></div><div class="canvas-toolbar-group" role="group" aria-label="Grid and guides"><button data-action="grid-panel" aria-expanded="${gridOpen}">Grid</button><button data-action="layout-panel" aria-expanded="${layoutOpen}">Layout Grid</button><button data-action="guides-panel" aria-expanded="${guidesOpen}">Guides</button></div><span data-artboard-size aria-label="Artboard size">${formatDocumentLength(doc.width, artboardUnit)} &#215; ${formatDocumentLength(doc.height, artboardUnit)} ${artboardUnit}</span>${penDraft ? '<button data-pen-finish>Finish path</button><button data-pen-cancel>Cancel path</button>' : ''}</div>${gridPanel()}${layoutOpen ? `<section class="guides-panel" aria-label="Layout Grid">${layoutPanel()}</section>` : ''}${guidesPanel()}<div class="canvas-stage${tool === 'eyedropper' ? ' eyedropper-active' : ''}" tabindex="0" aria-label="Artboard viewport" aria-describedby="canvas-navigation-hint" title="Wheel: pan · Alt or Ctrl/Cmd+wheel: zoom · Space or middle drag: pan; Select blank drag: bounds overlap; Shift adds"><svg class="artboard" viewBox="0 0 ${doc.width} ${doc.height}" aria-label="Artwork canvas">${gridOverlay()}${results
     .filter(([x, r]) => layerShown(x) && r.path)
     .map(([x, r]) => layerShape(x, r.path))
     .join(
@@ -13183,6 +13241,12 @@ app.addEventListener('click', async (e) => {
       notify(route.supported ? 'Drag blank canvas to select anchors; Shift adds' : route.reason);
       render();
       document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
+    } else if (tool === 'eyedropper') {
+      notify(
+        'Eyedropper: click a visible shape to pick its fill; Shift-click to pick its stroke. Esc returns to Select.',
+      );
+      render();
+      document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
     } else if (tool !== 'select') {
       createArtwork(tool);
       tool = 'select';
@@ -16548,6 +16612,20 @@ app.addEventListener('pointerdown', (e) => {
   }
   if (
     stage &&
+    tool === 'eyedropper' &&
+    e.button === 0 &&
+    !control &&
+    !penDraft &&
+    !navigationBusy() &&
+    !document.querySelector('dialog[open]')
+  ) {
+    pendingCanvasTextClick = null;
+    e.preventDefault();
+    pickEyedropper(e);
+    return;
+  }
+  if (
+    stage &&
     characterEdit &&
     !control &&
     !e.target.closest('.character-floating, .canvas-text-editor, [contenteditable]') &&
@@ -19670,9 +19748,18 @@ document.addEventListener('keydown', (e) => {
   }
   if (projectManagerActive) return;
   if (e.altKey) return;
-  const keys = { a: 'direct', v: 'select', p: 'pen', c: 'Circle', r: 'Rectangle', t: 'Text' };
-  if (keys[e.key.toLowerCase()])
-    document.querySelector(`[data-tool="${keys[e.key.toLowerCase()]}"]`)?.click();
+  const toolKey = e.key.toLowerCase();
+  if (toolKey === 'i' && penDraft) return;
+  const keys = {
+    a: 'direct',
+    v: 'select',
+    p: 'pen',
+    i: 'eyedropper',
+    c: 'Circle',
+    r: 'Rectangle',
+    t: 'Text',
+  };
+  if (keys[toolKey]) document.querySelector(`[data-tool="${keys[toolKey]}"]`)?.click();
 });
 app.addEventListener('keydown', (e) => {
   if (e.target.matches('.splitter') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {

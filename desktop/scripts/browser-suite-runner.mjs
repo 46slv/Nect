@@ -154,6 +154,7 @@ export const browserTestFiles = Object.freeze([
   'tests/text-ime-missing-glyph.e2e.js',
   'tests/project-manager.e2e.js',
   'tests/artwork-quick-controls.e2e.js',
+  'tests/eyedropper.e2e.js',
 ]);
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
