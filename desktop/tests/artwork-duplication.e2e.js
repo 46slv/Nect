@@ -177,6 +177,41 @@ try {
       assert.equal(await snapshot(), after);
     }
 
+  // A single Fill + Stroke card is eligible for Duplicate in place.
+  {
+    const f = duplicationDocument('Rectangle'),
+      stroke = node('Stroke');
+    stroke.params.path.source = f.fill.id;
+    stroke.params.color.value = { hex: '#e76f51', alpha: 1 };
+    stroke.params.width.value = 8;
+    f.layer.nodes.push(stroke);
+    f.output.params.path.source = stroke.id;
+    await load(f.doc);
+    await select(f.layer.id);
+    assert.equal(await duplicate().isEnabled(), true);
+    const before = await snapshot();
+    await duplicate().click();
+    const after = await snapshot(),
+      copy = JSON.parse(after).layers[2];
+    assert.equal(copy.name, f.layer.name + ' copy');
+    assert.equal(
+      copy.nodes.find((entry) => entry.type === 'Stroke').params.width.value,
+      stroke.params.width.value,
+    );
+    await click('undo');
+    assert.equal(await snapshot(), before);
+    await click('redo');
+    assert.equal(await snapshot(), after);
+    const originalOnly = { ...f.doc, layers: [f.layer] },
+      copyOnly = { ...JSON.parse(after), layers: [copy] };
+    await load(originalOnly);
+    const originalSVG = await exported();
+    await load(copyOnly);
+    const copySVG = await exported();
+    assert.ok((await pixels(copySVG)).visiblePixels > 0, 'fill + stroke copy is visible');
+    assert.equal(copySVG.replaceAll(copy.name, f.layer.name), originalSVG);
+  }
+
   // Actual pointer placement and source-stage editing remain independent after copying.
   for (const type of ['Curve', 'Text']) {
     const f = duplicationDocument(type);
@@ -276,17 +311,17 @@ try {
     });
   }
 
-  for (const kind of ['extra', 'locked', 'hidden', 'guide', 'stroke', 'capacity']) {
+  for (const kind of ['extra', 'locked', 'hidden', 'guide', 'two-fills', 'capacity']) {
     const f = duplicationDocument();
     if (kind === 'extra') f.layer.nodes.push(node('Null'));
     if (kind === 'locked') f.layer.locked = true;
     if (kind === 'hidden') f.layer.visible = false;
     if (kind === 'guide') f.layer.guide = true;
-    if (kind === 'stroke') {
-      const stroke = node('Stroke');
-      stroke.params.path.source = f.generator.id;
-      f.layer.nodes[2] = stroke;
-      f.output.params.path.source = stroke.id;
+    if (kind === 'two-fills') {
+      const extra = node('Fill');
+      extra.params.path.source = f.fill.id;
+      f.layer.nodes.push(extra);
+      f.output.params.path.source = extra.id;
     }
     if (kind === 'capacity') while (f.doc.layers.length < 100) f.doc.layers.push(blankLayer());
     await load(f.doc);
@@ -333,7 +368,7 @@ try {
   await page.locator('[data-pen-cancel]').click();
   assert.deepEqual(errors, []);
   console.log(
-    'PASS Duplicate in place: all 14 routes, exact whole-layer/source preservation, copy-only SVG/pixels, actual JSON/SVG/PNG and cold reopen, history/selection, copy pointer/nudge/source editing, navigation, 1280/1600 controls and busy/unsupported no-ops.',
+    'PASS Duplicate in place: all 15 routes, exact whole-layer/source preservation, copy-only SVG/pixels, actual JSON/SVG/PNG and cold reopen, history/selection, copy pointer/nudge/source editing, navigation, 1280/1600 controls and busy/unsupported no-ops.',
   );
 } catch (error) {
   await page.screenshot({ path: 'test-results/artwork-duplication-failure.png', fullPage: true });

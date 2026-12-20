@@ -326,6 +326,70 @@ try {
     assert.match(svg, /stroke="#e76f51"/);
     assert.match(svg, /stroke-width="10"/);
     assert.match(svg, /stroke-dasharray="12 6"/);
+
+    // Fill + Stroke is inside the safe move capsule: canvas drag, Undo/Redo
+    // and Duplicate in place all work from the canvas selection.
+    assert.equal(await page.locator('[data-duplicate-artwork]').isEnabled(), true);
+    assert.equal(await page.locator('.artwork-duplicate-status').innerText(), '');
+    assert.equal(await page.locator('.artwork-move-status').innerText(), 'Drag artwork to move');
+    const beforeMove = await snapshot(),
+      dragPoint = await interiorPoint(layer.id),
+      dragFrom = await xy(dragPoint),
+      dragTo = await xy([dragPoint[0] + 40, dragPoint[1] + 25]);
+    await page.mouse.move(...dragFrom);
+    await page.mouse.down();
+    await page.mouse.move(...dragTo, { steps: 6 });
+    await page.mouse.up();
+    await settle(200);
+    const movedState = await documentState(),
+      movedLayer = movedState.layers.find((entry) => entry.id === layer.id),
+      movedGenerator = movedLayer.nodes.find((entry) => entry.id === generator.id);
+    assert.ok(
+      movedGenerator.params.center.value[0] > 480 && movedGenerator.params.center.value[1] > 270,
+      'canvas drag moves the stroked Fill + Stroke card',
+    );
+    assert.equal(
+      movedLayer.nodes.find((entry) => entry.id === stroke.id).params.width.value,
+      10,
+      'moving preserves stroke settings',
+    );
+    const movedSnapshot = await snapshot();
+    assert.notEqual(movedSnapshot, beforeMove);
+    assert.equal(await quickControls(layer.id).isVisible(), true);
+    await click('undo');
+    assert.equal(await snapshot(), beforeMove, 'one Undo restores the dragged card');
+    await click('redo');
+    assert.equal(await snapshot(), movedSnapshot);
+
+    const priorLayerCount = movedState.layers.length;
+    await page.locator('[data-duplicate-artwork]').click();
+    await settle(250);
+    const duplicated = await documentState(),
+      copy = duplicated.layers.find((entry) => entry.name === 'Stroked card copy');
+    assert.ok(copy, 'Duplicate in place inserts the independent copy above the source');
+    assert.equal(duplicated.layers.length, priorLayerCount + 1);
+    assert.deepEqual(
+      copy.nodes
+        .filter((entry) => ['Fill', 'Stroke'].includes(entry.type))
+        .map((entry) => entry.type),
+      ['Fill', 'Stroke'],
+    );
+    assert.deepEqual(
+      copy.nodes.find((entry) => entry.type === 'Rectangle').params.center.value,
+      movedGenerator.params.center.value,
+      'copy sits at the same moved coordinates',
+    );
+    assert.equal(
+      copy.nodes.find((entry) => entry.type === 'Stroke').params.width.value,
+      10,
+      'copy keeps the authored stroke width',
+    );
+    const duplicatedSnapshot = await snapshot();
+    assert.equal(await quickControls(copy.id).isVisible(), true);
+    await click('undo');
+    assert.equal(await snapshot(), movedSnapshot, 'Duplicate in place is one Undo');
+    await click('redo');
+    assert.equal(await snapshot(), duplicatedSnapshot);
     await reopenAndCompare('stroke');
   }
 
@@ -355,6 +419,23 @@ try {
     const fallback = quickControls(layer.id);
     assert.equal(await fallback.isVisible(), true, `${kind} fallback visible`);
     assert.equal(await fallback.getAttribute('data-quick-controls'), 'unsupported');
+    // Duplicate in place delegates to artwork-move eligibility: the shared
+    // reason is shown once (move status), not repeated in a second paragraph.
+    assert.equal(
+      await page.locator('.artwork-duplicate-status').evaluate((el) => el.hidden),
+      true,
+      `${kind} duplicate status collapses into the shared reason`,
+    );
+    assert.match(
+      await page.locator('.artwork-move-status').innerText(),
+      kind === 'gradient' ? /artboard-space gradient is not supported/ : /Whole-artwork Move/,
+    );
+    const fallbackBox = await fallback.boundingBox(),
+      viewport = page.viewportSize();
+    assert.ok(
+      fallbackBox && fallbackBox.y + fallbackBox.height <= viewport.height,
+      `${kind} Quick Properties fallback sits in the initial viewport`,
+    );
     const reason = await fallback.locator('.artwork-quick-reason').innerText();
     assert.match(
       reason,

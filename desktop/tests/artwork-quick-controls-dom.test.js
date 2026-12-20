@@ -128,6 +128,13 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
       assert.equal(ui().selected, null);
       assert.equal(ui().artworkSelection.length, 1);
       assert.ok($('[data-duplicate-artwork]'), 'existing Duplicate in place button stays present');
+      assert.equal(
+        $('[data-duplicate-artwork]').disabled,
+        false,
+        'Fill + Stroke artwork is eligible for Duplicate in place',
+      );
+      assert.equal($('.artwork-duplicate-status').textContent, '');
+      assert.equal($('.artwork-move-status').textContent, 'Drag artwork to move');
       const quick = $('.inspector-body [data-quick-controls="supported"]');
       assert.ok(quick, 'Quick Properties section renders');
       assert.equal(quick.dataset.quickLayer, f.layer.id);
@@ -329,6 +336,86 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
   );
 
   await t.test(
+    'Fill + Stroke artwork moves and duplicates in place, and shared eligibility warnings collapse to one line',
+    async () => {
+      const f = artworkDoc();
+      load(f.doc);
+      selectLayer(f.layer.id);
+      const key = (el, name) => {
+        const e = new win.KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          key: name,
+        });
+        el.dispatchEvent(e);
+        flush();
+        return e.defaultPrevented;
+      };
+      const start = saved();
+      assert.equal(key($('.canvas-stage'), 'ArrowRight'), true);
+      const moved = saved();
+      assert.notEqual(moved, start);
+      const movedLayer = win.nect.document.layers.find((layer) => layer.id === f.layer.id);
+      assert.deepEqual(
+        movedLayer.nodes.find((entry) => entry.id === f.generator.id).params.center.value,
+        [481, 270],
+      );
+      assert.deepEqual(
+        movedLayer.nodes.find((entry) => entry.id === f.generator.id).params.size.value,
+        [320, 180],
+      );
+      await click('[data-action="undo"]');
+      assert.equal(saved(), start, 'one Undo restores the moved Fill + Stroke position');
+
+      await click('[data-action="redo"]');
+      assert.equal(saved(), moved);
+      const beforeDuplicate = saved(),
+        prior = ui();
+      await click('[data-duplicate-artwork]');
+      const afterDuplicate = saved(),
+        copy = win.nect.document.layers.find((layer) => layer.id === ui().artworkTarget);
+      assert.equal(ui().past, prior.past + 1, 'Duplicate in place is one Undo');
+      assert.notEqual(ui().artworkTarget, f.layer.id);
+      assert.deepEqual(copy.nodes.map((entry) => entry.type).sort(), [
+        'Fill',
+        'Output',
+        'Rectangle',
+        'Stroke',
+      ]);
+      assert.equal(
+        copy.nodes.find((entry) => entry.type === 'Stroke').params.width.value,
+        f.stroke.params.width.value,
+      );
+      await click('[data-action="undo"]');
+      assert.equal(saved(), beforeDuplicate);
+      await click('[data-action="undo"]');
+      assert.equal(saved(), start, 'Undo walks back through duplicate and nudge in single steps');
+
+      // Gradient retains the same one-line failure for Duplicate and Move.
+      const gradientDoc = artworkDoc(),
+        gradient = node('Linear Gradient Fill', 650, 260);
+      gradientDoc.layer.nodes = [gradientDoc.generator, gradient, gradientDoc.output];
+      gradient.params.path.source = gradientDoc.generator.id;
+      gradientDoc.output.params.path.source = gradient.id;
+      load(gradientDoc.doc);
+      selectLayer(gradientDoc.layer.id);
+      const duplicateStatus = $('.artwork-duplicate-status'),
+        moveStatus = $('.artwork-move-status');
+      assert.equal(moveStatus.hidden, false);
+      assert.equal(
+        moveStatus.textContent,
+        'Whole-artwork movement through an artboard-space gradient is not supported.',
+      );
+      assert.equal(duplicateStatus.hidden, true, 'shared reason is shown once');
+      assert.equal(
+        duplicateStatus.textContent,
+        `Duplicate in place uses artwork-move eligibility. ${moveStatus.textContent}`,
+      );
+      assert.equal($('[data-duplicate-artwork]').disabled, true);
+    },
+  );
+
+  await t.test(
     'unsupported routes show one-line reasons and Select node in graph transfers to the exact node',
     () => {
       const f = artworkDoc(),
@@ -341,6 +428,11 @@ test('Artwork Quick Properties render, edit with one Undo/Redo, preserve focus a
       assert.equal(ui().activeLayer, f.layer.id);
       const fallback = $('.inspector-body [data-quick-controls="unsupported"]');
       assert.ok(fallback);
+      assert.equal($('.artwork-duplicate-status').hidden, true);
+      assert.equal(
+        $('.artwork-move-status').textContent,
+        'Whole-artwork movement through an artboard-space gradient is not supported.',
+      );
       const reason = fallback.querySelector('.artwork-quick-reason').textContent;
       assert.match(reason, /Gradient Fill is not supported in Quick Properties\./);
       assert.doesNotMatch(reason, /\n/);

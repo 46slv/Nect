@@ -39,6 +39,26 @@ function fixture(type = 'Rectangle', transformed = false) {
   }
   return { doc, layer, generator, transform, fill, output };
 }
+function addStroke(f, order = 'after') {
+  const stroke = node('Stroke', 540, 83);
+  stroke.params.color.value = { hex: '#e76f51', alpha: 1 };
+  stroke.params.width.value = 8;
+  f.stroke = stroke;
+  if (order === 'only') {
+    f.layer.nodes = [...f.layer.nodes.filter((n) => n !== f.fill), stroke];
+    stroke.params.path.source = (f.transform || f.generator).id;
+    f.output.params.path.source = stroke.id;
+  } else if (order === 'after') {
+    f.layer.nodes.push(stroke);
+    connect(f.layer, f.fill.id, stroke.id, 'path');
+    connect(f.layer, stroke.id, f.output.id, 'path');
+  } else {
+    f.layer.nodes.push(stroke);
+    connect(f.layer, (f.transform || f.generator).id, stroke.id, 'path');
+    connect(f.layer, stroke.id, f.fill.id, 'path');
+  }
+  return f;
+}
 const resolve = (f, options = { fonts }) => resolveArtworkMoveTarget(f.doc, f.layer.id, options);
 const near = (a, b) => assert.ok(Math.abs(a - b) < 0.00003, `${a} != ${b}`);
 function refuse(f, code) {
@@ -339,15 +359,29 @@ test('Boolean, Repeater, Remap and arbitrary converters never pick an upstream s
   refuse(f, 'unsupported-graph');
 });
 
-test('gradients stay selection-only even if a later solid Fill would replace their channel', () => {
-  for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill'])
-    for (const beforeFill of [false, true]) {
+test('gradients stay selection-only even in Fill and/or Stroke paint routes', () => {
+  for (const type of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Angular Gradient Fill'])
+    for (const route of ['direct', 'before-fill', 'before-stroke', 'between-fill-stroke']) {
       const f = fixture('Rectangle', true),
         gradient = node(type);
       gradient.params.path.source = f.transform.id;
       f.layer.nodes.push(gradient);
-      if (beforeFill) f.fill.params.path.source = gradient.id;
-      else f.output.params.path.source = gradient.id;
+      if (route === 'direct') f.output.params.path.source = gradient.id;
+      if (route === 'before-fill') f.fill.params.path.source = gradient.id;
+      if (route === 'before-stroke') {
+        const stroke = node('Stroke');
+        stroke.params.path.source = gradient.id;
+        f.layer.nodes.push(stroke);
+        f.layer.nodes = f.layer.nodes.filter((n) => n !== f.fill);
+        f.output.params.path.source = stroke.id;
+      }
+      if (route === 'between-fill-stroke') {
+        const stroke = node('Stroke');
+        gradient.params.path.source = f.fill.id;
+        stroke.params.path.source = gradient.id;
+        f.layer.nodes.push(stroke);
+        f.output.params.path.source = stroke.id;
+      }
       refuse(f, 'artboard-gradient');
     }
 });
@@ -381,20 +415,174 @@ test('valid paint effects evaluate normally while whole-artwork Move gives graph
   }
 });
 
-test('bare geometry, extra solid paint and Transform after paint are outside the exact capsule', () => {
-  const f = fixture();
-  f.output.params.path.source = f.generator.id;
-  refuse(f, 'unsupported-graph');
-  f.output.params.path.source = f.fill.id;
-  const stroke = node('Stroke');
-  stroke.params.path.source = f.fill.id;
-  f.layer.nodes.push(stroke);
-  f.output.params.path.source = stroke.id;
-  refuse(f, 'unsupported-graph');
-  const g = fixture('Rectangle', true);
-  g.transform.params.path.source = g.fill.id;
-  g.output.params.path.source = g.transform.id;
-  refuse(g, 'unsupported-graph');
+test('a single solid Fill and/or Stroke is one safe move capsule in either order', () => {
+  for (const [name, type, order, transformed, kind, parameter, route] of [
+    [
+      'Fill only',
+      'Rectangle',
+      null,
+      false,
+      'shape-center',
+      'center',
+      ['Rectangle', 'Fill', 'Output'],
+    ],
+    [
+      'Stroke only',
+      'Rectangle',
+      'only',
+      false,
+      'shape-center',
+      'center',
+      ['Rectangle', 'Stroke', 'Output'],
+    ],
+    [
+      'Fill -> Stroke',
+      'Rectangle',
+      'after',
+      false,
+      'shape-center',
+      'center',
+      ['Rectangle', 'Fill', 'Stroke', 'Output'],
+    ],
+    [
+      'Stroke -> Fill',
+      'Rectangle',
+      'before',
+      false,
+      'shape-center',
+      'center',
+      ['Rectangle', 'Stroke', 'Fill', 'Output'],
+    ],
+    [
+      'Transform -> Fill -> Stroke',
+      'Rectangle',
+      'after',
+      true,
+      'terminal-transform-offset',
+      'offset',
+      ['Rectangle', 'Transform', 'Fill', 'Stroke', 'Output'],
+    ],
+    [
+      'Text -> Stroke -> Fill',
+      'Text',
+      'before',
+      false,
+      'text-position',
+      'position',
+      ['Text', 'Stroke', 'Fill', 'Output'],
+    ],
+  ]) {
+    const f = fixture(type, transformed);
+    if (order) addStroke(f, order);
+    const target = proveTranslation(f);
+    assert.equal(target.kind, kind, name);
+    assert.equal(target.parameter, parameter, name);
+    assert.equal(target.nodeId, (f.transform || f.generator).id, name);
+    assert.deepEqual(
+      target.route.map((entry) => entry.type),
+      route,
+      name,
+    );
+    if (f.stroke) {
+      const evaluated = evaluate(f.layer, fonts, f.doc.imageAssets).path;
+      assert.deepEqual(evaluated.stroke, {
+        ...f.stroke.params.color.value,
+        width: f.stroke.params.width.value,
+        miterLimit: f.stroke.params.miterLimit.value,
+        dashOffset: f.stroke.params.dashOffset.value,
+        cap: 'butt',
+        join: 'miter',
+        dash: [],
+      });
+      assert.equal(evaluated.fill === undefined, order === 'only', name);
+    }
+  }
+  // A transparent Fill plus a visible Stroke still moves; a Stroke-only route
+  // needs a visible stroke (nonzero width and alpha).
+  const transparentFill = addStroke(fixture(), 'after');
+  transparentFill.fill.params.color.value.alpha = 0;
+  proveTranslation(transparentFill);
+  for (const mutate of [
+    (f) => {
+      f.stroke.params.color.value.alpha = 0;
+    },
+    (f) => {
+      f.stroke.params.width.value = 0;
+    },
+  ]) {
+    const f = addStroke(fixture(), 'only');
+    mutate(f);
+    refuse(f, 'empty-output');
+  }
+  // Stroke-only Curve moves its authored anchors as one rigid batch.
+  const curve = curveFixture();
+  addStroke(curve, 'only');
+  curve.layer.nodes = curve.layer.nodes.filter((n) => n !== curve.fill);
+  assert.equal(proveTranslation(curve).kind, 'curve-point-positions');
+});
+
+test('extra paint stacks, Transform after paint and unsupported paint inputs stay refused', () => {
+  const bare = fixture();
+  bare.output.params.path.source = bare.generator.id;
+  refuse(bare, 'unsupported-graph');
+  for (const mutate of [
+    // Two Fills.
+    (f) => {
+      const extra = node('Fill'),
+        stroke = node('Stroke');
+      stroke.params.path.source = f.fill.id;
+      extra.params.path.source = stroke.id;
+      f.layer.nodes.push(stroke, extra);
+      f.output.params.path.source = extra.id;
+    },
+    // Two Strokes.
+    (f) => {
+      const first = node('Stroke'),
+        second = node('Stroke');
+      first.params.path.source = f.fill.id;
+      second.params.path.source = first.id;
+      f.layer.nodes.push(first, second);
+      f.output.params.path.source = second.id;
+    },
+    // Fill -> Stroke -> Fill.
+    (f) => {
+      const stroke = node('Stroke'),
+        extra = node('Fill');
+      stroke.params.path.source = f.fill.id;
+      extra.params.path.source = stroke.id;
+      f.layer.nodes.push(stroke, extra);
+      f.output.params.path.source = extra.id;
+    },
+  ]) {
+    const f = fixture();
+    mutate(f);
+    refuse(f, 'unsupported-graph');
+  }
+  // A real Transform after paint (PaintedPath -> Transform) is out of capsule.
+  const paintedTransform = fixture();
+  const painted = node('Transform', 540, 83);
+  paintedTransform.layer.nodes.push(painted);
+  connect(paintedTransform.layer, paintedTransform.fill.id, painted.id, 'path');
+  connect(paintedTransform.layer, painted.id, paintedTransform.output.id, 'path');
+  refuse(paintedTransform, 'unsupported-graph');
+  // Paint inputs stay literal, unlocked and undeformed.
+  for (const where of ['fill', 'stroke']) {
+    const locked = addStroke(fixture(), 'after');
+    locked[where].locked = true;
+    refuse(locked, 'locked-node');
+    const bypassed = addStroke(fixture(), 'after');
+    bypassed[where].bypassed = true;
+    refuse(bypassed, 'bypassed-route');
+  }
+  const driven = addStroke(fixture(), 'after'),
+    value = node('Value');
+  driven.layer.nodes.unshift(value);
+  driven.stroke.params.width.source = value.id;
+  refuse(driven, 'side-dependency');
+  const expressive = addStroke(fixture(), 'after');
+  expressive.stroke.params.width.expression = '4 + 4';
+  expressive.stroke.params.color.locked = true;
+  proveTranslation(expressive);
 });
 
 test('attached Text refuses before loading its font or tracing an attachment', () => {

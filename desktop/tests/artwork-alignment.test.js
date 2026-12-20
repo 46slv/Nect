@@ -81,6 +81,51 @@ for (const [action, , axis, edge] of artworkAlignments) {
   });
 }
 
+test('Fill + Stroke artwork aligns through the same safe capsule and preserves paint', () => {
+  const f = multiArtworkFixture(),
+    ids = [f.rect.layerId, f.text.layerId],
+    rectLayer = f.doc.layers.find((l) => l.id === f.rect.layerId),
+    gen = rectLayer.nodes.find((n) => n.type === 'Rectangle'),
+    fill = rectLayer.nodes.find((n) => n.type === 'Fill'),
+    out = rectLayer.nodes.find((n) => n.type === 'Output'),
+    stroke = node('Stroke');
+  stroke.params.color.value = { hex: '#e76f51', alpha: 1 };
+  stroke.params.width.value = 8;
+  rectLayer.nodes.push(stroke);
+  connect(rectLayer, fill.id, stroke.id, 'path');
+  connect(rectLayer, stroke.id, out.id, 'path');
+  const before = structuredClone(f.doc),
+    bb = bounds(f.doc, ids),
+    destination = Math.min(...bb.map((b) => b[0][0])) / 2 + Math.max(...bb.map((b) => b[0][2])) / 2,
+    expected = structuredClone(before),
+    h = new History(f.doc);
+  ids.forEach((id, index) => {
+    const layer = expected.layers.find((l) => l.id === id),
+      target = layer.nodes.find((n) => n.type === 'Text' || n.type === 'Rectangle'),
+      q = target.type === 'Text' ? target.params.position : target.params.center,
+      delta = destination - bb[index][0][1];
+    q.value[0] += delta;
+  });
+  h.apply((doc) => assert.equal(alignArtworkSelection(doc, ids, 'center-x', options), true));
+  assert.deepEqual(h.doc, expected, 'the stroked rectangle moves to the shared center');
+  assert.notEqual(
+    before.layers.find((l) => l.id === ids[0]).nodes[0].params.center.value[0],
+    h.doc.layers.find((l) => l.id === ids[0]).nodes[0].params.center.value[0],
+  );
+  assert.equal(h.past.length, 1);
+  const aligned = h.doc.layers.find((l) => l.id === ids[0]);
+  assert.deepEqual(
+    aligned.nodes.find((n) => n.type === 'Fill').params.color.value,
+    fill.params.color.value,
+  );
+  assert.equal(aligned.nodes.find((n) => n.type === 'Stroke').params.width.value, 8);
+  const after = structuredClone(h.doc);
+  h.undo();
+  assert.deepEqual(h.doc, before);
+  h.redo();
+  assert.deepEqual(h.doc, after);
+});
+
 test('any unsupported member rejects the entire set with its name and reason; no document/history/redo mutation', () => {
   const blocks = {
     locked: (l) => {

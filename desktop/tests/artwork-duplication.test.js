@@ -165,6 +165,89 @@ test('Curve closure/open state, relative handles and 128-anchor bound survive in
   }
 });
 
+test('one solid Fill and/or Stroke route duplicates in place with exact paint', () => {
+  const paintRoute = (types) => {
+    const f = duplicationDocument('Rectangle'),
+      paints = types.map((type) => node(type));
+    for (const paint of paints) {
+      if (paint.type === 'Fill') paint.params.color.value = { hex: '#264653', alpha: 0.9 };
+      else {
+        paint.params.color.value = { hex: '#e76f51', alpha: 1 };
+        paint.params.width.value = 8;
+        paint.strokeCap = 'round';
+        paint.strokeJoin = 'bevel';
+        paint.strokeDash = [12, 6];
+      }
+    }
+    f.layer.nodes = [f.generator, ...paints, f.output];
+    f.layer.nodes.forEach((entry, index) => {
+      entry.position = [40 + index * 310, 50];
+    });
+    let source = f.generator.id;
+    for (const paint of paints) {
+      paint.params.path.source = source;
+      source = paint.id;
+    }
+    f.output.params.path.source = source;
+    return { ...f, paints };
+  };
+  for (const types of [['Fill'], ['Stroke'], ['Fill', 'Stroke'], ['Stroke', 'Fill']]) {
+    const f = paintRoute(types),
+      label = types.join(' -> ');
+    assert.equal(supported(f).supported, true, `${label}: ${supported(f).reason}`);
+    assert.deepEqual(
+      supported(f).target.route.map((entry) => entry.type),
+      ['Rectangle', ...types, 'Output'],
+      label,
+    );
+    const before = structuredClone(f.doc),
+      result = duplicateArtworkLayer(f.doc, f.layer.id, options),
+      copy = f.doc.layers.find((entry) => entry.id === result.layerId);
+    assert.deepEqual(
+      copy.nodes
+        .filter((entry) => ['Fill', 'Stroke'].includes(entry.type))
+        .map((entry) => entry.type),
+      types,
+      label,
+    );
+    const copiedPaints = copy.nodes.filter((entry) => ['Fill', 'Stroke'].includes(entry.type)),
+      copiedById = new Map(copy.nodes.map((entry) => [entry.id, entry]));
+    copiedPaints.forEach((paint, index) => {
+      const source = f.paints[index];
+      assert.equal(paint.type, source.type, label);
+      assert.deepEqual(paint.params.color.value, source.params.color.value, label);
+      assert.equal(
+        copiedById.get(paint.params.path.source).type,
+        index === 0 ? 'Rectangle' : f.paints[index - 1].type,
+        label,
+      );
+      if (paint.type === 'Stroke') {
+        assert.equal(paint.params.width.value, source.params.width.value, label);
+        assert.equal(paint.strokeCap, source.strokeCap, label);
+        assert.equal(paint.strokeJoin, source.strokeJoin, label);
+        assert.deepEqual(paint.strokeDash, source.strokeDash, label);
+      }
+    });
+    assert.equal(evaluate(copy, fonts, f.doc.imageAssets).error, null, label);
+    assert.equal(svg(f.doc, copy), svg(f.doc, f.layer), label);
+    assert.deepEqual(
+      f.doc.layers.filter((entry) => entry.id !== copy.id),
+      before.layers,
+      label,
+    );
+  }
+  for (const types of [
+    ['Fill', 'Fill'],
+    ['Stroke', 'Stroke'],
+    ['Fill', 'Stroke', 'Fill'],
+  ]) {
+    const f = paintRoute(types);
+    assert.equal(supported(f).supported, false, types.join(' -> '));
+    assert.equal(supported(f).code, 'unsupported-graph', types.join(' -> '));
+    unchangedReject(f);
+  }
+});
+
 test('one History step restores exact document and Redo reuses the same copied IDs', () => {
   const f = duplicationDocument('Curve'),
     h = new History(f.doc),
@@ -239,7 +322,7 @@ test('unsupported, malformed, cross-source and invalid asset documents fail atom
     mutate(f);
     assert.doesNotThrow(() => unchangedReject(f), name);
   }
-  for (const kind of ['Stroke', 'Linear Gradient Fill', 'Radial Gradient Fill', 'Path Remap']) {
+  for (const kind of ['Linear Gradient Fill', 'Radial Gradient Fill', 'Path Remap']) {
     const f = duplicationDocument(),
       n = node(kind);
     f.layer.nodes[2] = n;
