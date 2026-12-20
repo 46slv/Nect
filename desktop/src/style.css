@@ -2120,6 +2120,18 @@ input[data-scrub-step].scrubbing {
 .graph-scroll.panning * {
   cursor: grabbing;
 }
+.canvas-stage[data-active-tool='eyedropper'],
+.canvas-stage[data-active-tool='eyedropper'] .shape {
+  cursor: crosshair;
+}
+.canvas-stage[data-active-tool='eyedropper'].pan-ready,
+.canvas-stage[data-active-tool='eyedropper'].pan-ready * {
+  cursor: grab;
+}
+.canvas-stage[data-active-tool='eyedropper'].panning,
+.canvas-stage[data-active-tool='eyedropper'].panning * {
+  cursor: grabbing;
+}
 
 .node-stage-move {
   cursor: move;
