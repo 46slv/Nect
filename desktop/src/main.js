@@ -25,6 +25,7 @@ import { createSharedColorsPanel } from './shared-colors-panel.js';
 import { createEffectsPanel } from './effects-panel.js';
 import { ARTWORK_EFFECTS, planTransformEffect } from './effect-insert-plan.js';
 import { graphWirePath } from './graph-wire-path.js';
+import { graphAnchor, resolvePortAnchor } from './graph-wire-anchor.js';
 import { createKeyColorRecipePanel } from './key-color-recipe-panel.js';
 import { createHslColorPicker } from './hsl-color-popover.js';
 import {
@@ -8839,11 +8840,24 @@ function fitArtboard() {
 app.addEventListener(
   'toggle',
   (event) => {
-    if (event.target.matches?.('.node-actions-menu, .field-source-picker, .parameter-expression'))
+    if (
+      event.target.matches?.(
+        '.node-actions-menu, .field-source-picker, .parameter-expression, .tangent-circle-row',
+      )
+    )
       requestAnimationFrame(drawWires);
   },
   true,
 );
+let wireDrawPending = false;
+function scheduleWireDraw() {
+  if (wireDrawPending) return;
+  wireDrawPending = true;
+  requestAnimationFrame(() => {
+    wireDrawPending = false;
+    drawWires();
+  });
+}
 function drawWires() {
   updateGraphOverview();
   let graph = document.querySelector('.graph'),
@@ -8877,12 +8891,11 @@ function drawWires() {
         ),
         to = fields.get(n.id)?.get(key)?.querySelector('.input');
       if (!from || !to) continue;
-      let a = from.getBoundingClientRect(),
-        b = to.getBoundingClientRect(),
-        x = (a.x + a.width / 2 - rect.x) / graphZoom,
-        y = (a.y + a.height / 2 - rect.y) / graphZoom,
-        xx = (b.x + b.width / 2 - rect.x) / graphZoom,
-        yy = (b.y + b.height / 2 - rect.y) / graphZoom;
+      const fromAnchor = resolvePortAnchor(from, 'output'),
+        toAnchor = resolvePortAnchor(to, 'input');
+      if (!fromAnchor || !toAnchor) continue;
+      let [x, y] = graphAnchor(rect, graphZoom, fromAnchor),
+        [xx, yy] = graphAnchor(rect, graphZoom, toAnchor);
       let cards;
       if (repeaters.has(n.id) || repeaters.has(q.source)) {
         cardBounds ??= new Map(
@@ -8905,7 +8918,7 @@ function drawWires() {
             ...[...cardBounds.values()].filter((box) => box !== prior && box !== next),
           ];
       }
-      html += `<path class="wire" marker-end="url(#graph-wire-direction)" d="${graphWirePath([x, y], [xx, yy], cards)}"/>`;
+      html += `<path class="wire" data-wire-source="${esc(q.source)}" data-wire-target="${esc(n.id)}" data-wire-key="${esc(key)}"${q.sourcePort ? ` data-wire-port="${esc(q.sourcePort)}"` : ''} marker-end="url(#graph-wire-direction)" d="${graphWirePath([x, y], [xx, yy], cards)}"/>`;
     }
   if (wiring?.pointer) {
     const target = wiring.disconnect && current().nodes.find((n) => n.id === wiring.node);
@@ -8916,12 +8929,15 @@ function drawWires() {
       `[data-source="${source}"]${port ? `[data-source-port="${port}"]` : ':not([data-source-port])'}`,
     );
     if (from) {
-      const a = from.getBoundingClientRect(),
-        x = (a.x + a.width / 2 - rect.x) / graphZoom,
-        y = (a.y + a.height / 2 - rect.y) / graphZoom,
-        xx = (wiring.pointer[0] - rect.x) / graphZoom,
-        yy = (wiring.pointer[1] - rect.y) / graphZoom;
-      html += `<path class="wire wire-preview" d="M${x},${y} C${x + 80},${y} ${xx - 80},${yy} ${xx},${yy}"/>`;
+      const fromAnchor = resolvePortAnchor(from, 'output');
+      if (fromAnchor) {
+        const [x, y] = graphAnchor(rect, graphZoom, fromAnchor);
+        const [xx, yy] = graphAnchor(rect, graphZoom, {
+          x: wiring.pointer[0],
+          y: wiring.pointer[1],
+        });
+        html += `<path class="wire wire-preview" d="M${x},${y} C${x + 80},${y} ${xx - 80},${yy} ${xx},${yy}"/>`;
+      }
     }
   }
   const direction =
@@ -8934,6 +8950,7 @@ app.addEventListener(
     if (e.target.matches('.graph-scroll')) {
       updateGraphOverview(false);
       if (wiring) drawWires();
+      else scheduleWireDraw();
     }
   },
   true,
@@ -15797,7 +15814,11 @@ function updateGraphOverview(remeasure = true) {
 }
 function observeGraphOverview() {
   if (!window.ResizeObserver) return;
-  graphOverviewObserver ||= new window.ResizeObserver(() => updateGraphOverview());
+  graphOverviewObserver ||= new window.ResizeObserver(() => {
+    updateGraphOverview();
+    // Disclosure, content and font reflow can resize a card without a render.
+    scheduleWireDraw();
+  });
   for (const element of document.querySelectorAll('.graph-scroll,.graph .node'))
     graphOverviewObserver.observe(element);
 }

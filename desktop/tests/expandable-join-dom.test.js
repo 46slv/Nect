@@ -108,7 +108,16 @@ test('expandable Join Geometry renders stable input sockets, spare labels, wires
     const row = this.matches('.input') ? this.closest('.field') : null;
     if (row?.dataset.node === id && endpointRows.has(row.dataset.key)) {
       const y = endpointRows.get(row.dataset.key);
-      return { x: 500, y, left: 500, top: y, right: 500, bottom: y, width: 0, height: 0 };
+      return {
+        x: 494,
+        y: y - 6,
+        left: 494,
+        top: y - 6,
+        right: 506,
+        bottom: y + 6,
+        width: 12,
+        height: 12,
+      };
     }
     return originalRect.call(this);
   };
