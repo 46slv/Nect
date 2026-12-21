@@ -44,6 +44,24 @@ statically walks the `desktop/src` ES import graph and rejects new cycles; the
 remaining frozen entries are legacy `core.js` session-command cycles scheduled
 for removal by the extraction PRs.
 
+
+`desktop/src/canvas-overlays.js`, `desktop/src/graph-render.js`,
+`desktop/src/inspector-fields.js` and `desktop/src/inspector-markup.js` are
+read-only render/markup modules extracted from `main.js`. They never import
+`main.js`: live UI state is injected through one `ctx` object whose mutable
+entries are accessors backed by `main.js` bindings, while pure existing helpers
+are imported directly from their owning modules. `canvas-overlays.js` owns
+guides/grid/layout-grid, selection, handle, character, measure and canvas-text
+overlay markup; `graph-render.js` owns wires, graph bounds/overview geometry,
+auto-pan and pan-joystick mounting; `inspector-fields.js` owns primitive,
+point-panel, remap and arrangement field markup and imports
+`numeric-control-registry.js` schema helpers directly;
+`inspector-markup.js` depends one-way on `inspector-fields.js` and owns node
+controls, `nodeHTML`, `inspectorMarkup`, quick-property and shared panel
+markup. Event registration, document/history mutation and command dispatch
+stay in `main.js`. `node desktop/scripts/check-import-cycles.mjs` must report
+no new cycles after changes to these modules.
+
 The baseline owners below continue to describe the legacy implementation.
 
 | Owner                  | Responsibility                                                                                         | Must not own                                                     |
