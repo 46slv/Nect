@@ -178,3 +178,42 @@ component, selection and revision remain part of the edit target. Unchanged or
 cancelled gestures retain sparse edits; typed controls enabled for a remap point
 continue to use the existing parameter owner. Batch deltas remain a separate
 staged edit.
+
+## Unified numeric-control registry
+
+`desktop/src/numeric-control-registry.js` is the single numeric-control engine.
+It is pure with respect to `main.js`: application state and Session/history,
+render, notification and staging callbacks arrive through one injected `ctx`.
+Every numeric descriptor exposes `parse`, `format`, `read`, `begin`, `preview`,
+`commit`, `cancel`, `valid`, `enterCommit` and `escapeRestore`; the 15 existing
+`numeric-control-behavior.js` bindings plus the migrated plain parameter,
+arrangement gap and variable axis surfaces resolve through it. The legacy
+`moveTextNumeric` / `moveOtherNumeric` routes and the `Number(value || 0)` local
+restore branch are removed; numeric pointer gestures all use the shared
+`createNumericControlBehavior` state machine. `canonicalNumericDisplay`,
+`settleNumericControl` normalization and `numericLimits`/`numericAttributes`
+live in the registry and are shared by Inspector fields and typed commits.
+
+Numeric consistency rules apply to every descriptor:
+
+- **P2-01 Enter commit**: plain number fields (remap, dimensions, Guides/grid,
+  Layout Grid, batch deltas, character fields, text path/wrap/leading, PNG PPI,
+  OS Text settings/axes and variable axes included) commit through the same
+  `change` path on Enter while keeping IME `isComposing` protection, existing
+  expression evaluation and `data-value`/`data-base`/`handlePolar`/`remapOutput`
+  semantics.
+- **P2-02 blank blur restore**: blank or non-finite `characterTransform`,
+  `characterAxis`, `characterKerning` and `variableAxis` changes notify once and
+  restore the authored display (`defaultValue`/live model), never leaving an
+  empty draft.
+- **P2-03 / P2-04**: Layout Grid and batch delta drafts never store `NaN`/`0`
+  from a blank input; the valid prior value is retained/restored.
+- **P2-05**: blank `#png-ppi` never writes `Number("") === 0`; it is rejected and
+  the last valid PNG PPI is restored. Other non-blank invalid PPI requests keep
+  the existing validator authority and its invalid-preview/pending-cancel rules.
+- **P2-06**: blank numeric Windows OS Text settings (including `tracking`) are
+  rejected and restore the authored setting instead of committing `0`.
+- Fields whose blank value has an explicit meaning keep it: `data-stroke-dash`
+  blank remains solid `[]`, `data-align-spacing` blank remains Auto `null`, and
+  `data-text-wrap-width`/`data-text-leading-value` continue to reject blank with
+  their existing messages.

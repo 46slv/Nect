@@ -92,7 +92,7 @@ try {
   await open();
   assert.equal(await input.inputValue(), '300.1234567890123', 'Escape restores raw PPI');
   await unchanged();
-  for (const invalid of ['0', '-1', '0.001', '1e300', '']) {
+  for (const invalid of ['0', '-1', '0.001', '1e300']) {
     await set(invalid);
     assert.equal(await page.locator('[data-png-dimensions]').getAttribute('data-valid'), 'false');
     assert.equal(await page.locator('[data-action="export-png"]').isDisabled(), true);
@@ -100,6 +100,12 @@ try {
     await page.mouse.up();
     assert.equal(await input.inputValue(), invalid);
   }
+  // A blank PPI rejects the draft instead of writing Number('') === 0 and restores
+  // the last valid export resolution.
+  await set('');
+  assert.equal(await input.inputValue(), '300.1234567890123');
+  assert.equal(await page.locator('[data-png-dimensions]').getAttribute('data-valid'), 'true');
+  assert.equal(await page.locator('[data-action="export-png"]').isDisabled(), false);
   await set('1200');
   await start(24);
   await page.mouse.up();

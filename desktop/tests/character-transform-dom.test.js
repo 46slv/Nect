@@ -153,6 +153,11 @@ test('character shape UI: mixed absolute edits, separate resets, history, draft 
     await edit('scale', value);
     assert.equal(saved(), shaped);
   }
+  assert.equal(
+    field('scale').value,
+    '1.5',
+    'blank character transform restores the authored scale display',
+  );
   // Existing XY gesture still targets source offsets under negative/rotated downstream transforms.
   for (const cancel of ['Escape', 'pointercancel', 'lostpointercapture', 'blur']) {
     const result = win.nect.evaluate(),
