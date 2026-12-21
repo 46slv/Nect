@@ -1,3 +1,5 @@
+import { capturePointer } from './pointer-capture.js';
+
 // Layer list is front-to-back; authored layers and SVG paint are back-to-front.
 export function installLayerReorder({ app, getState, commit, onError }) {
   const document = app.ownerDocument;
@@ -37,7 +39,8 @@ export function installLayerReorder({ app, getState, commit, onError }) {
     if (!pending.moved && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 6)
       return false;
     if (!pending.moved && event.type === 'pointermove')
-      pending.row.setPointerCapture?.(event.pointerId);
+      // Reordering still completes through the document listeners if capture fails.
+      capturePointer(pending.row, event.pointerId);
     pending.moved = true;
     suppressClick = true;
     pending.row.dataset.layerDragging = '';

@@ -175,6 +175,11 @@ export function chooseNewProjectSize({
     updateOrientation();
     updatePresetCards();
   };
+  const clearComposing = () => {
+    if (!composing.size) return;
+    composing.clear();
+    update();
+  };
 
   const renderTabs = () => {
     for (const tab of dialog.querySelectorAll('[data-preset-tab]'))
@@ -267,14 +272,8 @@ export function chooseNewProjectSize({
       update();
     });
     input.addEventListener('compositionstart', () => {
+      // Numeric dimensions have no text-composition lock; only an active scrub ends.
       cancelScrub();
-      composing.add(input);
-      update();
-    });
-    input.addEventListener('compositionend', () => {
-      composing.delete(input);
-      touched = true;
-      update();
     });
     input.addEventListener('pointerdown', (event) => {
       const rect = input.getBoundingClientRect();
@@ -464,10 +463,17 @@ export function chooseNewProjectSize({
   dialog.addEventListener('dragstart', (event) => {
     if (scrub?.behavior.active) event.preventDefault();
   });
+  dialog.addEventListener('focusout', (event) => {
+    if (composing.delete(event.target)) update();
+  });
+  const onWindowBlur = () => {
+    cancelScrub();
+    clearComposing();
+  };
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onEnd);
   document.addEventListener('pointercancel', onEnd);
-  window.addEventListener('blur', cancelScrub);
+  window.addEventListener('blur', onWindowBlur);
   update();
 
   return new Promise((resolve, reject) => {
@@ -476,10 +482,11 @@ export function chooseNewProjectSize({
       if (settled) return;
       settled = true;
       cancelScrub();
+      composing.clear();
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onEnd);
       document.removeEventListener('pointercancel', onEnd);
-      window.removeEventListener('blur', cancelScrub);
+      window.removeEventListener('blur', onWindowBlur);
       dialog.remove();
       if (!result && isCurrent() && previousFocus?.isConnected)
         previousFocus.focus({ preventScroll: true });

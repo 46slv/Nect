@@ -186,6 +186,30 @@ test('maintained ink gap inspector applies, preserves typography editability, sc
   gaps(27);
   undo();
   assert.equal(saved(), updated);
+  // A blank blur never commits gap 0; it restores the authored value and reports once.
+  let gapInput = q('[data-arrangement-gap]');
+  gapInput.focus();
+  gapInput.value = '';
+  gapInput.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await tick();
+  assert.equal(read().characterArrangement.gap, 17);
+  assert.equal(saved(), updated);
+  gapInput = q('[data-arrangement-gap]');
+  assert.equal(gapInput.value, '17', 'blank blur restores the maintained gap');
+  assert.equal(gapInput.defaultValue, '17');
+  assert.equal(q('.status .message').textContent, 'Expected a finite number');
+  // A blank scrub validates before dispatching change and safely cancels the drag.
+  gapInput.focus();
+  gapInput.value = '';
+  pointer(gapInput, 'pointerdown', 100);
+  pointer(document, 'pointermove', 124);
+  pointer(document, 'pointerup', 124);
+  await tick();
+  assert.equal(read().characterArrangement.gap, 17);
+  assert.equal(saved(), updated);
+  gapInput = q('[data-arrangement-gap]');
+  assert.equal(gapInput.value, '17', 'blank scrub restores the maintained gap');
+  assert.equal(q('.status .message').textContent, 'Expected a finite number');
   const input = q('[data-arrangement-gap]');
   start(input);
   pointer(document, 'pointermove', 124);

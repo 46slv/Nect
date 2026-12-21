@@ -85,14 +85,33 @@ test('legacy 960x540 prefill submits in one click and keeps Escape/composition c
     setInput(win, secondWidth, value);
     assert.equal(secondDialog.querySelector('button[type="submit"]').disabled, true, value);
   }
-  secondWidth.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
-  secondDialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
-  assert.equal(secondDialog.isConnected, true, 'IME Escape does not close the dialog');
-  secondWidth.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true }));
   setInput(win, secondWidth, '960');
-  assert.equal(secondDialog.querySelector('button[type="submit"]').disabled, false);
-  secondDialog.querySelector('[data-cancel]').click();
-  assert.equal(await second.promise, null);
+  secondWidth.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  assert.equal(
+    secondDialog.querySelector('button[type="submit"]').disabled,
+    false,
+    'numeric dimensions never take a text composition lock',
+  );
+  secondDialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
+  assert.equal(await second.promise, null, 'numeric composition cannot lock dialog close');
+  assert.equal(win.document.querySelector('dialog.new-project-dialog'), null);
+
+  const third = openDialog(win, { storage });
+  const thirdName = third.dialog.querySelector('[name="projectName"]');
+  thirdName.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  third.dialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
+  assert.equal(third.dialog.isConnected, true, 'active name composition still guards Escape');
+  thirdName.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true }));
+  third.dialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
+  assert.equal(await third.promise, null, 'focusout releases a stale name composition latch');
+  assert.equal(win.document.querySelector('dialog.new-project-dialog'), null);
+
+  const fourth = openDialog(win, { storage });
+  const fourthName = fourth.dialog.querySelector('[name="projectName"]');
+  fourthName.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  win.dispatchEvent(new win.Event('blur'));
+  fourth.dialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
+  assert.equal(await fourth.promise, null, 'window blur releases a stale name composition latch');
   assert.equal(win.document.querySelector('dialog.new-project-dialog'), null);
 });
 
