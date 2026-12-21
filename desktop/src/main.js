@@ -14771,8 +14771,9 @@ function captureGraphPointer(e) {
 }
 function captureWirePointer(e) {
   const viewport = document.querySelector('.graph-scroll');
+  // Wiring falls back to document events when best-effort capture is unavailable.
   if (
-    lifecycle.capturePointer(viewport, e.pointerId) &&
+    lifecycle.capturePointer(viewport, e.pointerId, { cancel: false }) &&
     lifecycle.hasNativePointerCapture(viewport, e.pointerId)
   )
     wiring.capture = viewport;
