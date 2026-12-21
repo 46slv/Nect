@@ -114,6 +114,14 @@ import {
   remapOutputDelta,
 } from './remap-point-output.js';
 import { selectedPointBounds, selectedPointArtboardBounds } from './selected-point-bounds.js';
+import {
+  boundsFromPathBounds,
+  formatDragDelta,
+  measureArtboardEdges,
+  measureBetweenBounds,
+  measureHoverSize,
+  unionMeasureBounds,
+} from './measure-guides.js';
 import './style.css';
 import { createNumericControlBehavior } from './numeric-control-behavior.js';
 import {
@@ -7469,6 +7477,22 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   let results = canvasLayers().map((x) => [x, evaluate(x, fonts, history.doc.imageAssets)]),
     result = results.find(([x]) => x.id === l.id)[1];
   renderEvaluation = result;
+  measureBoundsByLayer = new Map();
+  for (const [layer, evaluated] of results) {
+    if (!evaluated.path) continue;
+    if (
+      evaluated.path.kind !== 'image' &&
+      !evaluated.path.contours.some((contour) => contour.points.length)
+    )
+      continue;
+    try {
+      const rect = boundsFromPathBounds(pathBounds(evaluated.path));
+      if ([rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
+        measureBoundsByLayer.set(layer.id, rect);
+    } catch {
+      // A layer that cannot be measured stays unmeasured; the overlay is optional.
+    }
+  }
   // One synchronous status resolution for both hint and Inspector; callers may
   // reuse a just-resolved unchanged document, never a persistent cached target.
   const move = artworkTarget ? artworkResolution || artworkMove() : null;
@@ -9140,18 +9164,32 @@ function drawCanvas() {
       return;
     }
   }
-  const r = evaluate(l, fonts, display.imageAssets, display);
+  const r = evaluate(l, fonts, display.imageAssets, display),
+    nextMeasureBounds = new Map();
   svg.innerHTML =
     gridOverlay() +
     canvasLayers(display)
       .filter((x) => layerShown(x))
       .map((x) => {
         const value = x === l ? r : evaluate(x, fonts, display.imageAssets, display);
+        if (
+          value.path &&
+          (value.path.kind === 'image' ||
+            value.path.contours.some((contour) => contour.points.length))
+        )
+          try {
+            const rect = boundsFromPathBounds(pathBounds(value.path));
+            if ([rect.x, rect.y, rect.width, rect.height].every(Number.isFinite))
+              nextMeasureBounds.set(x.id, rect);
+          } catch {
+            // Ignore unmeasurable preview geometry.
+          }
         return value.path ? layerShape(x, value.path) : '';
       })
       .join('') +
     guidesOverlay() +
     canvasOverlay(artworkTarget ? undefined : l.nodes.find((node) => node.id === selected), r);
+  measureBoundsByLayer = nextMeasureBounds;
   renderEvaluation = r;
   if (drag?.type === 'repeater-angle') {
     const context = repeaterAngleContext(drag.capture);
@@ -9286,6 +9324,7 @@ function fitCanvas() {
   updateNavigation();
   // Keep screen-sized handles and their hit targets atomic with the new view scale.
   // Only the SVG changes; graph/input drafts and focus stay intact.
+  clearMeasureHover();
   if ((selectedNode() || artworkTarget) && scaleChanged) updateCanvas(true);
 }
 function zoomCanvas(next, clientX, clientY) {
@@ -13434,7 +13473,7 @@ app.addEventListener('click', async (e) => {
         case 'help': {
           let dialog = document.createElement('dialog');
           dialog.innerHTML =
-            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Rectangle also exposes Corner radius and four Live Corner handles; Corner Round stays the path-based corner fillet for generated or open paths. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit; Ctrl/Cmd+0 fits the artboard. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><p>Tools: A Direct selection, V Select, P Pen, C Circle, M or R Rectangle, L Ellipse, T Text, I Eyedropper. Ctrl/Cmd+2 locks the selected artwork or Layers; Ctrl/Cmd+Alt+2 unlocks all Layers. Ctrl/Cmd+3 hides the selection; Ctrl/Cmd+Alt+3 shows all Layers. Ctrl/Cmd+G groups selected Layers into a Folder; Ctrl/Cmd+Shift+G ungroups the selected Folder or its member Layers. These shortcuts pause while typing, composing text, or while a dialog, Project Manager or Pen draft is active; each action is one Undo.</p><button>Close</button>';
+            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Rectangle also exposes Corner radius and four Live Corner handles; Corner Round stays the path-based corner fillet for generated or open paths. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason. With Select, hold Alt over artwork to measure its W×H; with artwork selected, Alt-hover another artwork or blank artboard for gap and edge distances; dragging shows live ΔX/ΔY.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit; Ctrl/Cmd+0 fits the artboard. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><p>Tools: A Direct selection, V Select, P Pen, C Circle, M or R Rectangle, L Ellipse, T Text, I Eyedropper. Ctrl/Cmd+2 locks the selected artwork or Layers; Ctrl/Cmd+Alt+2 unlocks all Layers. Ctrl/Cmd+3 hides the selection; Ctrl/Cmd+Alt+3 shows all Layers. Ctrl/Cmd+G groups selected Layers into a Folder; Ctrl/Cmd+Shift+G ungroups the selected Folder or its member Layers. These shortcuts pause while typing, composing text, or while a dialog, Project Manager or Pen draft is active; each action is one Undo.</p><button>Close</button>';
           dialog.querySelector('button').onclick = () => closeEditorDialog(dialog);
           showEditorDialog(dialog);
           break;
@@ -16474,6 +16513,8 @@ function graphAutoPan(time) {
   if (wiring || drag?.type === 'node') graphFrame = requestAnimationFrame(graphAutoPan);
 }
 function cancelInteraction(renderView = true) {
+  clearMeasureDrag();
+  clearMeasureHover();
   if (drag?.type === 'pen') {
     let discarded;
     try {
@@ -18313,20 +18354,20 @@ function movePointer(e) {
       return;
     const pos = canvasPoint(e);
     if (drag.key === 'anchor') {
+      const delta = artworkDelta(
+        [[drag.geometry.pivot[0]], [drag.geometry.pivot[1]]],
+        pos.map((v, i) => v - drag.start[i]),
+        e,
+      );
       if (
         !updateCanvasGesture(
           { kind: 'transform-anchor', layerId: current().id, nodeId: drag.nodeId },
-          {
-            delta: artworkDelta(
-              [[drag.geometry.pivot[0]], [drag.geometry.pivot[1]]],
-              pos.map((v, i) => v - drag.start[i]),
-              e,
-            ),
-          },
+          { delta },
         )
       )
         return;
       drag.started = true;
+      drag.lastDelta = delta;
       updateCanvas();
       return;
     }
@@ -18399,6 +18440,7 @@ function movePointer(e) {
     )
       return;
     drag.started = true;
+    drag.lastDelta = delta;
     updateCanvas();
     return;
   }
@@ -18459,6 +18501,7 @@ function movePointer(e) {
       )
         return;
       drag.started = true;
+      drag.lastDelta = displayed;
       updateCanvas();
     } catch (error) {
       cancelInteraction();
@@ -18654,6 +18697,7 @@ function movePointer(e) {
       return;
     drag.started = true;
     delta = artworkDelta([[drag.start[0]], [drag.start[1]]], delta, e);
+    drag.lastDelta = delta;
     if (
       updateCanvasGesture(
         {
@@ -18676,6 +18720,7 @@ function movePointer(e) {
       return;
     drag.started = true;
     delta = artworkDelta([[drag.start[0]], [drag.start[1]]], delta, e);
+    drag.lastDelta = delta;
     if (
       updateCanvasGesture(
         {
@@ -19029,6 +19074,482 @@ document.addEventListener('pointerup', (e) => {
     e.preventDefault();
   }
 });
+// Read-only measurement overlay (Alt-hover sizes/gaps/edges and drag ΔX/ΔY).
+// It lives outside .artboard so SVG/PNG export and authored state never see it.
+let measureBoundsByLayer = new Map(),
+  measurePointer = null,
+  measureLastClient = null,
+  altMeasureHeld = false,
+  measureEscapeSuppressed = false,
+  measureHoverModel = null,
+  measureHoverKey = '',
+  measureDragModel = null,
+  measureDragKey = '';
+
+function measureOverlayAllowed() {
+  const active = document.activeElement;
+  return (
+    tool === 'select' &&
+    !drag &&
+    !wiring &&
+    !penDraft &&
+    !characterEdit &&
+    !canvasTextEdit &&
+    !projectManagerActive &&
+    !composing &&
+    !document.hidden &&
+    !document.querySelector('dialog[open]') &&
+    !(active && editingControl(active))
+  );
+}
+
+function measurePointerInfoFromEvent(event) {
+  const target = event?.target,
+    el = target?.closest ? target : null;
+  const base = { clientX: event?.clientX ?? 0, clientY: event?.clientY ?? 0 };
+  if (!el) return { ...base, insideCanvas: false, inArtboard: false, layerId: null, blank: false };
+  if (!el.closest('.canvas-stage'))
+    return { ...base, insideCanvas: false, inArtboard: false, layerId: null, blank: false };
+  if (el.closest('.character-floating,.canvas-text-editor'))
+    return { ...base, insideCanvas: true, inArtboard: false, layerId: null, blank: false };
+  if (!el.closest('.artboard'))
+    return { ...base, insideCanvas: true, inArtboard: false, layerId: null, blank: false };
+  const layerId = el.closest('.artboard [data-layer]')?.dataset.layer || null;
+  return {
+    ...base,
+    insideCanvas: true,
+    inArtboard: true,
+    layerId,
+    blank: !layerId,
+  };
+}
+
+function measureSelectionRect() {
+  if (!artworkTarget || !artworkSelection.size) return null;
+  const rects = [...artworkSelection].map(measureLayerRect).filter(Boolean);
+  return unionMeasureBounds(rects);
+}
+
+function measureLayerRect(layerId) {
+  const layer = history.doc.layers.find((entry) => entry.id === layerId);
+  if (!layer || layer.guide || !layerShown(layer)) return null;
+  const cached = measureBoundsByLayer.get(layerId);
+  if (cached) return cached;
+  try {
+    const evaluated = evaluate(layer, fonts, history.doc.imageAssets);
+    if (
+      !evaluated.path ||
+      (evaluated.path.kind !== 'image' &&
+        !evaluated.path.contours.some((contour) => contour.points.length))
+    )
+      return null;
+    const rect = boundsFromPathBounds(pathBounds(evaluated.path));
+    if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null;
+    measureBoundsByLayer.set(layerId, rect);
+    return rect;
+  } catch {
+    return null;
+  }
+}
+
+function buildMeasureHoverModel(info) {
+  if (!info?.insideCanvas || !info.inArtboard) return null;
+  const targetRect = info.layerId ? measureLayerRect(info.layerId) : null,
+    selectionRect = measureSelectionRect(),
+    unit = artboardUnit;
+  if (targetRect) {
+    if (selectionRect && !artworkSelection.has(info.layerId))
+      return measureBetweenBounds(selectionRect, targetRect, unit);
+    return measureHoverSize(targetRect, unit);
+  }
+  if (info.blank && selectionRect) {
+    const doc = displayDocument();
+    return measureArtboardEdges(selectionRect, { width: doc.width, height: doc.height }, unit);
+  }
+  return null;
+}
+
+function measureStageElement() {
+  return document.querySelector('.canvas-stage');
+}
+
+function ensureMeasureOverlay() {
+  const stage = measureStageElement();
+  if (!stage) return null;
+  let overlay = stage.querySelector('[data-measure-overlay]');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.className = 'measure-overlay';
+    overlay.setAttribute('data-measure-overlay', 'true');
+    overlay.setAttribute('aria-hidden', 'true');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'measure-guides');
+    svg.setAttribute('aria-hidden', 'true');
+    const chips = document.createElement('div');
+    chips.setAttribute('class', 'measure-chips');
+    overlay.append(svg, chips);
+    stage.appendChild(overlay);
+  }
+  return overlay;
+}
+
+function measureScreenGeometry() {
+  const stage = measureStageElement(),
+    svg = document.querySelector('.artboard');
+  if (!stage || !svg) return null;
+  const ctm = svg.getScreenCTM?.();
+  const rect = stage.getBoundingClientRect?.() || { left: 0, top: 0, width: 0, height: 0 };
+  return {
+    ctm: ctm || { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+    stageRect: {
+      left: rect.left || 0,
+      top: rect.top || 0,
+      width: rect.width || 0,
+      height: rect.height || 0,
+    },
+    toStage(x, y, matrix) {
+      const m = matrix || this.ctm;
+      return [
+        x * m.a + y * m.c + m.e - this.stageRect.left,
+        x * m.b + y * m.d + m.f - this.stageRect.top,
+      ];
+    },
+  };
+}
+
+function positionMeasureChip(chip, left, top, stageRect) {
+  const width = chip.offsetWidth || Math.max(48, chip.textContent.length * 6.4 + 16),
+    height = chip.offsetHeight || 22,
+    maxLeft = stageRect.width > 0 ? Math.max(4, stageRect.width - width - 4) : null,
+    maxTop = stageRect.height > 0 ? Math.max(4, stageRect.height - height - 4) : null;
+  if (maxLeft !== null) left = Math.min(Math.max(4, left), maxLeft);
+  if (maxTop !== null) top = Math.min(Math.max(4, top), maxTop);
+  chip.style.left = `${Math.round(left)}px`;
+  chip.style.top = `${Math.round(top)}px`;
+}
+
+function paintMeasureOverlay() {
+  const stage = measureStageElement();
+  if (!stage) return;
+  const dragModel = measureDragModel,
+    hoverModel = measureHoverModel,
+    existing = stage.querySelector('[data-measure-overlay]');
+  if (!dragModel && !hoverModel) {
+    existing?.remove();
+    return;
+  }
+  const overlay = ensureMeasureOverlay();
+  if (!overlay) return;
+  const geometry = measureScreenGeometry();
+  if (!geometry) return;
+  const svg = overlay.querySelector('.measure-guides'),
+    chips = overlay.querySelector('.measure-chips');
+  svg.replaceChildren();
+  chips.replaceChildren();
+  if (dragModel) {
+    overlay.setAttribute('data-measure-mode', 'drag');
+    const chip = document.createElement('div');
+    chip.setAttribute('class', 'measure-chip measure-chip-drag');
+    chip.setAttribute('data-measure-chip', 'drag');
+    chip.textContent = dragModel.text;
+    chips.appendChild(chip);
+    const pointerX = dragModel.clientX - geometry.stageRect.left,
+      pointerY = dragModel.clientY - geometry.stageRect.top,
+      chipWidth = chip.offsetWidth || Math.max(48, chip.textContent.length * 6.4 + 16),
+      chipHeight = chip.offsetHeight || 24;
+    let left = pointerX + 16,
+      top = pointerY + 18;
+    if (geometry.stageRect.width > 0 && left + chipWidth > geometry.stageRect.width - 4)
+      left = pointerX - chipWidth - 16;
+    if (geometry.stageRect.height > 0 && top + chipHeight > geometry.stageRect.height - 4)
+      top = pointerY - chipHeight - 16;
+    positionMeasureChip(chip, left, top, geometry.stageRect);
+    return;
+  }
+  overlay.setAttribute('data-measure-mode', hoverModel.kind);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  for (const outline of hoverModel.outlines || []) {
+    const a = geometry.toStage(outline.rect.x, outline.rect.y),
+      b = geometry.toStage(
+        outline.rect.x + outline.rect.width,
+        outline.rect.y + outline.rect.height,
+      );
+    const rect = document.createElementNS(svgNS, 'rect');
+    rect.setAttribute('class', `measure-outline measure-outline-${outline.role}`);
+    rect.setAttribute('data-measure-outline', outline.role);
+    rect.setAttribute('x', String(Math.min(a[0], b[0])));
+    rect.setAttribute('y', String(Math.min(a[1], b[1])));
+    rect.setAttribute('width', String(Math.abs(b[0] - a[0])));
+    rect.setAttribute('height', String(Math.abs(b[1] - a[1])));
+    rect.setAttribute('pointer-events', 'none');
+    svg.appendChild(rect);
+  }
+  for (const guide of hoverModel.guides || []) {
+    const a = geometry.toStage(guide.from[0], guide.from[1]),
+      b = geometry.toStage(guide.to[0], guide.to[1]);
+    const group = document.createElementNS(svgNS, 'g');
+    group.setAttribute('class', 'measure-guide');
+    group.setAttribute('data-measure-guide', guide.id);
+    for (const cls of ['measure-guide-halo', 'measure-guide-line']) {
+      const line = document.createElementNS(svgNS, 'line');
+      line.setAttribute('class', cls);
+      line.setAttribute('x1', String(a[0]));
+      line.setAttribute('y1', String(a[1]));
+      line.setAttribute('x2', String(b[0]));
+      line.setAttribute('y2', String(b[1]));
+      line.setAttribute('vector-effect', 'non-scaling-stroke');
+      line.setAttribute('pointer-events', 'none');
+      group.appendChild(line);
+    }
+    svg.appendChild(group);
+  }
+  for (const chipModel of hoverModel.chips || []) {
+    const chip = document.createElement('div');
+    chip.setAttribute('class', 'measure-chip');
+    chip.setAttribute('data-measure-chip', chipModel.id);
+    chip.textContent = chipModel.text;
+    chips.appendChild(chip);
+    const anchor = geometry.toStage(chipModel.x, chipModel.y),
+      width = chip.offsetWidth || Math.max(48, chipModel.text.length * 6.4 + 16),
+      height = chip.offsetHeight || 22;
+    let left = anchor[0] - width / 2,
+      top;
+    if (chipModel.placement === 'above') top = anchor[1] - height - 8;
+    else if (chipModel.placement === 'below') top = anchor[1] + 8;
+    else top = anchor[1] - height / 2;
+    positionMeasureChip(chip, left, top, geometry.stageRect);
+  }
+}
+
+function clearMeasureHover() {
+  if (!measureHoverModel && !measureHoverKey) return;
+  measureHoverModel = null;
+  measureHoverKey = '';
+  paintMeasureOverlay();
+}
+
+function clearMeasureDrag() {
+  if (!measureDragModel && !measureDragKey) return;
+  measureDragModel = null;
+  measureDragKey = '';
+  paintMeasureOverlay();
+}
+
+function syncMeasureHover(altActive = altMeasureHeld) {
+  if (!altActive || measureEscapeSuppressed || drag || wiring || !measureOverlayAllowed()) {
+    clearMeasureHover();
+    return;
+  }
+  let info = measurePointer;
+  if ((!info || !info.insideCanvas) && measureLastClient) {
+    const hit = document.elementFromPoint?.(measureLastClient.clientX, measureLastClient.clientY);
+    if (hit)
+      info = measurePointerInfoFromEvent({
+        target: hit,
+        clientX: measureLastClient.clientX,
+        clientY: measureLastClient.clientY,
+      });
+  }
+  const model = info ? buildMeasureHoverModel(info) : null,
+    geometry = model ? measureScreenGeometry() : null,
+    view = geometry
+      ? [
+          geometry.ctm.a,
+          geometry.ctm.b,
+          geometry.ctm.c,
+          geometry.ctm.d,
+          geometry.ctm.e,
+          geometry.ctm.f,
+          geometry.stageRect.left,
+          geometry.stageRect.top,
+          geometry.stageRect.width,
+          geometry.stageRect.height,
+        ].join(',')
+      : '',
+    key = model
+      ? `${model.kind}|${model.chips.map((chip) => `${chip.id}:${chip.text}`).join('~')}|${model.guides
+          .map((guide) => `${guide.id}:${guide.from.join('/')}:${guide.to.join('/')}`)
+          .join(
+            ';',
+          )}|${model.outlines.map((outline) => `${outline.role}:${outline.rect.x}/${outline.rect.y}/${outline.rect.width}/${outline.rect.height}`).join(';')}|${view}|${artboardUnit}|${artworkTarget || ''}|${[...artworkSelection].join(',')}|${session.state.expectedRevision}`
+      : '';
+  if (key === measureHoverKey && document.querySelector('[data-measure-overlay]')) return;
+  measureHoverKey = key;
+  measureHoverModel = model;
+  if (model && measureDragModel) {
+    measureDragModel = null;
+    measureDragKey = '';
+  }
+  paintMeasureOverlay();
+}
+
+function computeDragMeasureModel(d, event) {
+  if (!d || d.cancelled || !event) return null;
+  let delta = null;
+  if (
+    [
+      'artwork',
+      'shape',
+      'point',
+      'remap',
+      'point-handles',
+      'path-unit',
+      'position-controller',
+      'character',
+    ].includes(d.type)
+  ) {
+    if (!d.started) return null;
+    delta = d.lastDelta;
+  } else if (d.type === 'transform') {
+    if (d.key !== 'anchor' || !d.started) return null;
+    delta = d.lastDelta;
+  } else if (['object-resize', 'corner-handle'].includes(d.type)) {
+    if (!d.started || !d.start) return null;
+    const pos = canvasPoint(event);
+    delta = pos.map((value, index) => value - d.start[index]);
+  } else if (d.type === 'gradient-handle') {
+    if (!d.started || !d.start) return null;
+    const pos = canvasPoint({
+      clientX: event.clientX - (d.grabOffset?.[0] || 0),
+      clientY: event.clientY - (d.grabOffset?.[1] || 0),
+    });
+    delta = pos.map((value, index) => value - d.start[index]);
+  } else return null;
+  if (!Array.isArray(delta) || delta.length !== 2 || !delta.every(Number.isFinite)) return null;
+  return {
+    text: formatDragDelta(delta, artboardUnit),
+    clientX: event.clientX,
+    clientY: event.clientY,
+  };
+}
+
+function updateMeasureDrag(event) {
+  if (!drag) {
+    clearMeasureDrag();
+    return;
+  }
+  const model = computeDragMeasureModel(drag, event);
+  if (!model) {
+    clearMeasureDrag();
+    return;
+  }
+  const key = `${model.text}|${event.clientX}|${event.clientY}`;
+  if (key === measureDragKey && document.querySelector('[data-measure-overlay]')) return;
+  measureDragKey = key;
+  measureDragModel = model;
+  if (measureHoverModel) {
+    measureHoverModel = null;
+    measureHoverKey = '';
+  }
+  paintMeasureOverlay();
+}
+
+document.addEventListener('pointermove', (event) => {
+  measureLastClient = { clientX: event.clientX, clientY: event.clientY };
+  const info = measurePointerInfoFromEvent(event);
+  measurePointer = info;
+  if (drag || wiring) {
+    if (measureHoverModel) {
+      measureHoverModel = null;
+      measureHoverKey = '';
+    }
+    if (drag) updateMeasureDrag(event);
+    else {
+      clearMeasureDrag();
+      paintMeasureOverlay();
+    }
+    return;
+  }
+  clearMeasureDrag();
+  if ((event.altKey || altMeasureHeld) && !measureEscapeSuppressed)
+    syncMeasureHover(!!event.altKey || altMeasureHeld);
+  else clearMeasureHover();
+});
+
+document.addEventListener(
+  'pointerdown',
+  () => {
+    if (measureHoverModel || measureHoverKey) {
+      measureHoverModel = null;
+      measureHoverKey = '';
+      paintMeasureOverlay();
+    }
+  },
+  true,
+);
+
+document.addEventListener('pointerup', (event) => {
+  if (drag?.pointerId !== undefined && drag.pointerId !== event.pointerId) return;
+  clearMeasureDrag();
+  clearMeasureHover();
+});
+
+document.addEventListener('pointercancel', (event) => {
+  if (drag?.pointerId !== undefined && drag.pointerId !== event.pointerId) return;
+  clearMeasureDrag();
+  clearMeasureHover();
+});
+
+function clearMeasurePointerState() {
+  measurePointer = null;
+  measureLastClient = null;
+  measureHoverModel = null;
+  measureHoverKey = '';
+  measureDragModel = null;
+  measureDragKey = '';
+  document.querySelector('[data-measure-overlay]')?.remove();
+}
+
+app.addEventListener('pointerout', (event) => {
+  const fromCanvas = event.target?.closest?.('.canvas-stage');
+  const toCanvas = event.relatedTarget?.closest?.('.canvas-stage');
+  if (fromCanvas && !toCanvas) {
+    measurePointer = null;
+    clearMeasureHover();
+  }
+});
+document.addEventListener('pointerleave', () => {
+  measurePointer = null;
+  clearMeasureHover();
+});
+window.addEventListener('blur', () => {
+  altMeasureHeld = false;
+  measureEscapeSuppressed = false;
+  clearMeasurePointerState();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    altMeasureHeld = false;
+    clearMeasurePointerState();
+  }
+});
+document.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key === 'Alt') {
+      if (!event.repeat) {
+        altMeasureHeld = true;
+        measureEscapeSuppressed = false;
+      }
+      if (!drag && !wiring && altMeasureHeld) syncMeasureHover();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (altMeasureHeld) measureEscapeSuppressed = true;
+      clearMeasureHover();
+      clearMeasureDrag();
+    }
+  },
+  true,
+);
+document.addEventListener('keyup', (event) => {
+  if (event.key === 'Alt') {
+    altMeasureHeld = false;
+    measureEscapeSuppressed = false;
+    clearMeasureHover();
+  }
+});
+
 function duplicateGraphNodes(nodeId) {
   if (deletionBusy() || variableAction) return;
   const ids = selection.has(nodeId) && selection.size > 1 ? [...selection] : [nodeId];
