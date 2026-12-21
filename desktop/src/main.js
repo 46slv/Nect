@@ -1616,6 +1616,7 @@ let history = session.historyView,
   zoom = 1,
   canvasFit = true,
   composing = false,
+  composingTarget = null,
   selectedGuide = null,
   guidesOpen = false,
   gridOpen = false,
@@ -2300,10 +2301,13 @@ const textCompositionTarget = (target) =>
   !!target?.matches?.(
     'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], [contenteditable]:not([contenteditable="false"])',
   );
-function resetComposingAfterBlur(target) {
+function resetComposingAfterBlur(target, windowBlur = false) {
   if (target) numericComposingInputs.delete(target);
-  if (!composing || textCompositionTarget(document.activeElement)) return;
+  if (!composing) return;
+  if (windowBlur ? textCompositionTarget(document.activeElement) : target !== composingTarget)
+    return;
   composing = false;
+  composingTarget = null;
   updateLayerDeletionControls();
   if (needsRender) scheduleRender();
 }
@@ -2663,6 +2667,7 @@ function resetTransient() {
   editorPicker?.close(true);
   discardPenDraft();
   composing = false;
+  composingTarget = null;
   for (const input of [...numericComposingInputs]) numericComposingInputs.delete(input);
   nameEdit = null;
   lastNameClick = null;
@@ -15069,6 +15074,7 @@ app.addEventListener('compositionstart', (e) => {
   }
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
     composing = true;
+    composingTarget = e.target;
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -15102,6 +15108,7 @@ app.addEventListener('compositionstart', (e) => {
 app.addEventListener('compositionend', (e) => {
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
     composing = false;
+    composingTarget = null;
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -16353,6 +16360,7 @@ app.addEventListener(
       return;
     }
     composing = true;
+    composingTarget = event.target;
     space = false;
     updateNavigation();
   },
@@ -16391,6 +16399,7 @@ app.addEventListener(
       return;
     }
     composing = false;
+    composingTarget = null;
     updateLayerDeletionControls();
     if (needsRender) scheduleRender();
   },
@@ -16890,7 +16899,7 @@ window.addEventListener('blur', () => {
   space = false;
   cancelInteraction();
   numericComposingInputs.clear();
-  resetComposingAfterBlur(document.activeElement);
+  resetComposingAfterBlur(document.activeElement, true);
   updateNavigation();
 });
 app.addEventListener('lostpointercapture', (e) => {
