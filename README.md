@@ -1,9 +1,16 @@
 # Nect
 
-Production Desktop development is in [desktop/](desktop/README.md), based on Nect-SVG with Tauri/WebView2. See [the current Mission checkpoint](CURRENT_GOAL.md) and [document-lifecycle verification](desktop/docs/document-lifecycle.md). The legacy C++/Qt implementation below is preserved; the formats are distinct.
+> **Specification SSOT (2026-12-21 owner decision):** this Git repository (`46slv/Nect`) is the single source of truth for Nect's product specification, design decisions and implementation contracts. Notion pages are a read-only historical archive from 2026-12-21 onward.
+>
+> **Standard entry:** [START_HERE.md](START_HERE.md) → [CURRENT_GOAL.md](CURRENT_GOAL.md) → [desktop/docs/SPEC_INDEX.md](desktop/docs/SPEC_INDEX.md).
+>
+> **Production vs legacy:** Production Nect is **`desktop/`** — the Tauri 2 + WebView2 desktop app with a Vite frontend and the DOM-free JS editing Session (`nect-svg` package). The **C++/Qt** implementation and its native formats, commands and M0/M1 documentation below are **preserved legacy**; they are a separate implementation and do not define Production Desktop behavior unless a current `desktop/docs/` contract explicitly adopts them.
 
-> **Fresh implementation agent:** start with [START_HERE.md](START_HERE.md).  
-> A repo link plus that file is intended to be enough to resume current work without old chat history.
+Production Desktop development is in [desktop/](desktop/README.md), based on Nect-SVG with Tauri/WebView2. See [the current Mission checkpoint](CURRENT_GOAL.md), [the specification index](desktop/docs/SPEC_INDEX.md) and [document-lifecycle verification](desktop/docs/document-lifecycle.md). The legacy C++/Qt implementation below is preserved; the formats are distinct.
+
+> **Fresh implementation agent:** start with [START_HERE.md](START_HERE.md), then [CURRENT_GOAL.md](CURRENT_GOAL.md), then [desktop/docs/SPEC_INDEX.md](desktop/docs/SPEC_INDEX.md).
+>
+> A repo link plus those files is intended to be enough to resume current work without old chat history or Notion access.
 
 Nect is an experimental 2D graphics authoring engine/editor focused on:
 
@@ -15,9 +22,13 @@ Nect is an experimental 2D graphics authoring engine/editor focused on:
 - first-class API/MCP automation
 - local-AI-friendly structured document semantics
 
-This repository is the technical source of truth for implementation.
-Product requirements, decisions, and research evidence live in the Notion specification hub:
-https://app.notion.com/p/3dffd279a6f381cca8c7c4dec111b131
+This repository is the SSOT for Nect's specification, design decisions and implementation contracts. Product requirements, decisions and acceptance history that used to live in the Notion specification hub (`https://app.notion.com/p/3dffd279a6f381cca8c7c4dec111b131`) are archived there as read-only history since 2026-12-21; current contracts live in `desktop/docs/` (indexed by [SPEC_INDEX.md](desktop/docs/SPEC_INDEX.md)) and current scope lives in [CURRENT_GOAL.md](CURRENT_GOAL.md).
+
+## Specification operating rules
+
+1. **Large-PR contract updates:** when merging a large PR (new product surface, distribution/update mechanism, new tool or other behavior change), update the matching `desktop/docs/` contract section and `CURRENT_GOAL.md` in the same PR (or an immediate follow-up PR), and state requirement linkage (existing REQ or "no new REQ") in the PR.
+2. **Numbers and prohibitions belong in the owning doc:** shapes, dimensions, tool sets, limits and non-goals must appear as explicit tables/contracts in the owning `desktop/docs/` document, not only in code comments. Code/tests are evidence; docs are the contract.
+3. **`desktop/docs/product-spec.md` is a historical snapshot:** it records 2026-10-16 only. Use [desktop/docs/SPEC_INDEX.md](desktop/docs/SPEC_INDEX.md) and active contracts for current behavior; do not revive old statements from it.
 
 ## Current status
 
@@ -354,14 +365,19 @@ geometry/appearance. See [model contract](docs/model-v0.md#native010-property-ex
 
 ## Entry points
 
-- `START_HERE.md` — single entrypoint for a fresh Astra/Sol/Codex session
-- `CURRENT_GOAL.md` — current implementation scope
-- `AGENTS.md` — protected implementation boundaries
-- `ARCHITECTURE.md` — ownership and data-flow boundaries
-- `docs/model-v0.md` — native model semantics
+- `START_HERE.md` — single entrypoint for a fresh agent or human; SSOT declaration and operating rules
+- `CURRENT_GOAL.md` — current Mission checkpoint, completed state and next work
+- `desktop/docs/SPEC_INDEX.md` — index of current canonical contracts vs individual feature details / historical receipts
+- `AGENTS.md` — protected implementation boundaries and agent workflow
+- `ARCHITECTURE.md` — ownership and data-flow boundaries (legacy baseline sections are marked)
+- `desktop/docs/workspace-drawers.md` — workspace drawers, peek rail, boundary chrome and non-goals
+- `desktop/docs/project-manager.md` — Project Manager, libraries, `.nect` association, single-instance, new-project presets
+- `desktop/docs/portable-updater.md` — portable main-build channel and in-app updater
+- `desktop/docs/canvas-tools.md` — Quick Properties, Eyedropper, gradients, shortcuts, arrowheads, Live Corners, measurement
+- `docs/model-v0.md` — legacy native model semantics
 - `docs/quality.md` — anti-slop engineering contract
-- `docs/first-usable.md` — M1 acceptance flow
-- `schemas/native-v0.77.schema.json` — current native JSON shape (0.1–0.76 readers retained)
+- `docs/first-usable.md` — legacy M1 acceptance flow
+- `schemas/native-v0.77.schema.json` — legacy native JSON shape (0.1–0.76 readers retained)
 
 ## Project rules
 

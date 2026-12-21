@@ -1,6 +1,6 @@
 # Product direction — implementation extract
 
-Reviewed: 2026-09-20, including the 25-answer interaction interview. This is a scoped extract for agents without Notion access, not a second requirements database. Notion retains product discussion and evidence. CURRENT_GOAL.md selects implementation work; acceptance of a direction here does not add the whole roadmap to M1.
+Reviewed: 2026-09-20, including the 25-answer interaction interview. This is a historical scoped extract from the earlier direction work, not a second requirements database and not the current specification entry. Since the 2026-12-21 SSOT decision, the Git repository is the single source of truth for Nect's product specification, design decisions and implementation contracts (`START_HERE.md` → `CURRENT_GOAL.md` → `desktop/docs/SPEC_INDEX.md`); Notion pages are a read-only historical archive. CURRENT_GOAL.md selects implementation work; acceptance of a direction here does not add the whole roadmap to M1.
 
 ## Product and evidence boundaries
 
