@@ -1616,6 +1616,7 @@ let history = session.historyView,
   zoom = 1,
   canvasFit = true,
   composing = false,
+  composingTarget = null,
   selectedGuide = null,
   guidesOpen = false,
   gridOpen = false,
@@ -2281,6 +2282,35 @@ let pendingRender = null,
 // expose their native selection, so replacement also loses select-all before
 // the first input event. Value restoration cannot restore either browser state.
 const numericInputDrafts = new WeakSet();
+// Numeric controls have no text-composition lifecycle. Track their IME state
+// per control so it can stop numeric gestures without freezing render().
+const numericComposingInputs = new Set();
+const numericCompositionTarget = (target) =>
+  !!target?.matches?.('input[type="number"], input[data-numeric-expression]');
+function pruneNumericComposing() {
+  for (const input of numericComposingInputs)
+    if (!input.isConnected) numericComposingInputs.delete(input);
+}
+const inputComposing = (input) =>
+  composing || (numericComposingInputs.has(input) && input.isConnected);
+const anyComposing = () => {
+  pruneNumericComposing();
+  return composing || numericComposingInputs.size > 0;
+};
+const textCompositionTarget = (target) =>
+  !!target?.matches?.(
+    'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], [contenteditable]:not([contenteditable="false"])',
+  );
+function resetComposingAfterBlur(target, windowBlur = false) {
+  if (target) numericComposingInputs.delete(target);
+  if (!composing) return;
+  if (windowBlur ? textCompositionTarget(document.activeElement) : target !== composingTarget)
+    return;
+  composing = false;
+  composingTarget = null;
+  updateLayerDeletionControls();
+  if (needsRender) scheduleRender();
+}
 const remapOutputEdited = new WeakSet();
 const tabSelectedNumericInputs = new WeakSet();
 let restoringControlFocus = false;
@@ -2333,6 +2363,7 @@ app.addEventListener('focusout', (event) => {
         input.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
   numericInputDrafts.delete(event.target);
+  resetComposingAfterBlur(event.target);
   if (needsRender) scheduleRender();
 });
 document.addEventListener(
@@ -2558,10 +2589,51 @@ function runShortcutCommand(shortcut) {
     commandChange('dissolve-layer-folder', plan.payload, plan.status);
   }
 }
+function canonicalNumericDisplay(n, key, value, factor = 1) {
+  if (value === null || value === undefined) return '';
+  return String(
+    Number(
+      ['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) ||
+        (n.type === 'Geometry Repeater' && key === 'rotation') ||
+        (n.type === 'Rectangle' && key === 'cornerRadius')
+        ? value
+        : ((value * factor).toFixed?.(3) ?? value),
+    ),
+  );
+}
 function settleNumericControl(input, result) {
   if (!input.matches('input[type="number"], input[data-numeric-expression]')) return;
-  if (result === null) input.value = input.defaultValue;
-  else input.defaultValue = input.value;
+  if (result === null) {
+    input.value = input.defaultValue;
+    return;
+  }
+  const field = input.closest('.field[data-node]'),
+    n = field && current().nodes.find((node) => node.id === field.dataset.node),
+    q = n && parameter(n, field.dataset.key);
+  let display = null;
+  if (
+    q &&
+    ['Scalar', 'Vector2'].includes(q.type) &&
+    (input.dataset.value !== undefined || input.dataset.base !== undefined)
+  ) {
+    const values = q.type === 'Vector2' ? q.value : [q.value],
+      value = values[Number(input.dataset.axis || 0)],
+      factor = Number(input.dataset.valueFactor || 1);
+    if (typeof value === 'number' && Number.isFinite(value))
+      display =
+        input.dataset.base !== undefined
+          ? String(value * factor)
+          : canonicalNumericDisplay(n, field.dataset.key, value, factor);
+  }
+  // Controls without a direct parameter already show their normalized text.
+  if (display === null && input.value.trim() && Number.isFinite(Number(input.value)))
+    display = input.value;
+  if (!display || !display.trim() || !Number.isFinite(Number(display))) {
+    input.value = input.defaultValue;
+    return;
+  }
+  input.value = display;
+  input.defaultValue = display;
 }
 function resetTransient() {
   keyColorRecipePanel.close(false);
@@ -2595,6 +2667,8 @@ function resetTransient() {
   editorPicker?.close(true);
   discardPenDraft();
   composing = false;
+  composingTarget = null;
+  for (const input of [...numericComposingInputs]) numericComposingInputs.delete(input);
   nameEdit = null;
   lastNameClick = null;
   stopGraphDrag();
@@ -2945,7 +3019,7 @@ app.addEventListener(
   'keydown',
   (event) => {
     const control = event.target.closest?.('[data-repeater-angle]');
-    if (!control || event.isComposing || composing || event.ctrlKey || event.metaKey) return;
+    if (!control || event.isComposing || anyComposing() || event.ctrlKey || event.metaKey) return;
     const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
     if (!direction) return;
     event.preventDefault();
@@ -3112,7 +3186,7 @@ function validRemapOutputScope(input, scope, gesture = null, fresh = false) {
     input.dataset.point !== scope.pointId ||
     input.dataset.remapOutput !== scope.key ||
     input.dataset.remapOutputComponent !== scope.component ||
-    composing ||
+    inputComposing(input) ||
     penDraft ||
     nameEdit ||
     variableAction ||
@@ -3350,7 +3424,7 @@ function pointSpacingNumericBinding(input) {
       selection.size === 1 &&
       selection.has(nodeId) &&
       !artworkTarget &&
-      (allowComposition || !composing) &&
+      (allowComposition || !inputComposing(input)) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -3444,7 +3518,7 @@ function handlePolarNumericBinding(input) {
       input.dataset.point === pointId &&
       input.dataset.handle === key &&
       input.dataset.handlePolar === component &&
-      !composing &&
+      !inputComposing(input) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -3474,7 +3548,7 @@ function handlePolarNumericBinding(input) {
         source.dataset.node === nodeId &&
         ['handleA', 'handleB'].includes(source.dataset.handle) &&
         source.value !== source.defaultValue &&
-        !composing &&
+        !inputComposing(input) &&
         !owner.hasTextComposition
       );
     },
@@ -3563,7 +3637,7 @@ function layoutGridNumericBinding(input) {
     Number(input.max) === bounds[1] &&
     !input.disabled &&
     !input.readOnly &&
-    !composing;
+    !inputComposing(input);
   return {
     mode: 'staged',
     valid: () =>
@@ -3639,7 +3713,7 @@ function pngPpiNumericBinding(input) {
       !input.disabled &&
       !input.readOnly &&
       input.dataset.scrubStep === step &&
-      !composing &&
+      !inputComposing(input) &&
       !owner.hasGesture &&
       !owner.hasTextComposition &&
       !document.querySelector('dialog[open]') &&
@@ -3732,7 +3806,7 @@ function textPathStartNumericBinding(input) {
       !input.disabled &&
       !input.readOnly &&
       !current().locked &&
-      !composing &&
+      !inputComposing(input) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -3890,7 +3964,7 @@ function nodeTextNumericBinding(input, textKind) {
       !input.disabled &&
       !input.readOnly &&
       !current().locked &&
-      !composing &&
+      !inputComposing(input) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -4019,7 +4093,7 @@ function pairKerningNumericBinding(input) {
     input.min === units[1] &&
     input.max === units[2] &&
     !current().locked &&
-    !composing &&
+    !inputComposing(input) &&
     !penDraft &&
     !nameEdit &&
     !variableAction &&
@@ -4148,7 +4222,7 @@ function textSelectionNumericBinding(input) {
       input.disabled ||
       input.readOnly ||
       current().locked ||
-      composing ||
+      inputComposing(input) ||
       penDraft ||
       nameEdit ||
       variableAction ||
@@ -4295,7 +4369,7 @@ function numericCommandBinding(input) {
       input.disabled ||
       input.readOnly ||
       current().locked ||
-      composing ||
+      inputComposing(input) ||
       penDraft ||
       nameEdit ||
       variableAction ||
@@ -4432,7 +4506,7 @@ function pointOrScalarNumericBinding(input) {
       layerId !== current().id ||
       epoch !== sourceEpoch ||
       selected !== nodeId ||
-      composing ||
+      inputComposing(input) ||
       penDraft ||
       nameEdit ||
       document.querySelector('dialog[open]') ||
@@ -4595,7 +4669,7 @@ function alignmentSpacingNumericBinding(input) {
     input.max === units[2] &&
     !input.disabled &&
     !input.readOnly &&
-    !composing &&
+    !inputComposing(input) &&
     !penDraft &&
     !nameEdit &&
     !variableAction &&
@@ -4751,7 +4825,7 @@ function remapIndividualNumericBinding(input) {
       !current().locked &&
       !currentState?.n.locked &&
       !currentState?.n.bypassed &&
-      !composing &&
+      !inputComposing(input) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -4889,7 +4963,7 @@ function remapBatchNumericBinding(input) {
     mode: 'staged',
     valid: () =>
       sameTarget() &&
-      !composing &&
+      !inputComposing(input) &&
       !penDraft &&
       !nameEdit &&
       !variableAction &&
@@ -5551,7 +5625,7 @@ function field(n, key, q, inspector = false, overrides = {}) {
     control = (q.type === 'Vector2' ? displayed : [displayed])
       .map(
         (v, i) =>
-          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + axisName(i))}" data-value data-axis="${i}" value="${v === null ? '' : Number(['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) || (n.type === 'Geometry Repeater' && key === 'rotation') || (n.type === 'Rectangle' && key === 'cornerRadius') ? v : ((v * factor).toFixed?.(3) ?? v))}" ${locked ? 'disabled' : ''}>`,
+          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + axisName(i))}" data-value data-axis="${i}" value="${v === null ? '' : canonicalNumericDisplay(n, key, v, factor)}" ${locked ? 'disabled' : ''}>`,
       )
       .join('');
   if (angleDial && !q.source && !q.expression) control += repeaterAngleControl(n, q);
@@ -5962,7 +6036,7 @@ function selectPointScope(nodeId, token, action) {
       record.envelope.expectedRevision !== envelope.expectedRevision
     )
       throw Error('Point selection cancelled: scope or revision changed');
-    if (composing || session.hasGesture)
+    if (anyComposing() || session.hasGesture)
       throw Error('Finish the current edit before selecting points');
     const scope = pointScopeIdentity(pointPanelSource(n), pointPanelViews.get(n.id) || {});
     if (!samePointScope(record, scope)) throw Error('Point selection cancelled: targets changed');
@@ -7037,7 +7111,7 @@ function mountSelectionViewers(doc, l, n, results) {
     layer: l,
     node: n,
     canAssign: selection.size === 1,
-    busy: !!(penDraft || drag || wiring || composing || canvasTextEdit),
+    busy: !!(penDraft || drag || wiring || anyComposing() || canvasTextEdit),
     evaluations: new Map(results.map(([layer, result]) => [layer.id, result])),
     onModeChange: () => {
       workspacePanels.refresh();
@@ -7590,6 +7664,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   const svgPrecision = app.querySelector('#svg-export-precision');
   if (svgPrecision) svgPrecision.value = svgExportPrecision;
   workspacePanels.attach(app);
+  pruneNumericComposing();
   prepareNumericInputs(app, result);
   for (const row of app.querySelectorAll('.layer[data-layer]')) row.tabIndex = 0;
   for (const menu of app.querySelectorAll('.layer-menu'))
@@ -14999,6 +15074,7 @@ app.addEventListener('compositionstart', (e) => {
   }
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
     composing = true;
+    composingTarget = e.target;
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -15032,6 +15108,7 @@ app.addEventListener('compositionstart', (e) => {
 app.addEventListener('compositionend', (e) => {
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
     composing = false;
+    composingTarget = null;
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -15769,7 +15846,11 @@ app.addEventListener('change', async (e) => {
         );
       } else {
         let value;
-        if (d.base !== undefined && q.type !== 'Boolean' && !el.value.trim())
+        if (
+          d.base !== undefined &&
+          q.type !== 'Boolean' &&
+          (!el.value.trim() || !Number.isFinite(Number(el.value)))
+        )
           throw Error('Expected a finite number');
         if (d.color !== undefined) {
           value = { ...(q.value || { hex: current().fill, alpha: 1 }) };
@@ -15788,17 +15869,12 @@ app.addEventListener('change', async (e) => {
                   ? el.value === 'cw'
                   : el.checked
               : Number(el.value) / Number(el.dataset.valueFactor || 1);
+          // Number("") is 0: an empty numeric draft must never overwrite the
+          // authored value. Reject it for every node type before set-parameter.
           if (
             q.type !== 'Boolean' &&
-            !el.value.trim() &&
-            ([
-              'Linear Gradient Fill',
-              'Radial Gradient Fill',
-              'Angular Gradient Fill',
-              'Closed Path Offset',
-            ].includes(n.type) ||
-              (n.type === 'Stroke' && field.dataset.key === 'width') ||
-              (n.type === 'Geometry Repeater' && field.dataset.key === 'rotation'))
+            (d.value !== undefined || d.base !== undefined) &&
+            (!el.value.trim() || !Number.isFinite(Number(el.value)) || !Number.isFinite(value))
           )
             throw Error('Expected a finite number');
         }
@@ -16036,7 +16112,7 @@ function directMarqueeCurrent(d, resolve = false) {
 function beginDirectMarquee(e, reason) {
   if (
     navigationBusy() ||
-    composing ||
+    anyComposing() ||
     penDraft ||
     session.hasGesture ||
     document.querySelector('dialog[open]')
@@ -16270,15 +16346,21 @@ function navigationBusy(includeJoystick = true) {
     keyerInputPicker ||
     drag ||
     wiring ||
-    composing ||
+    anyComposing() ||
     nameEdit?.composing ||
     [...textDrafts.values()].some((d) => d.composition)
   );
 }
 app.addEventListener(
   'compositionstart',
-  () => {
+  (event) => {
+    if (numericCompositionTarget(event.target)) {
+      numericComposingInputs.add(event.target);
+      updateNavigation();
+      return;
+    }
     composing = true;
+    composingTarget = event.target;
     space = false;
     updateNavigation();
   },
@@ -16309,8 +16391,15 @@ app.addEventListener(
 );
 app.addEventListener(
   'compositionend',
-  () => {
+  (event) => {
+    if (numericCompositionTarget(event.target) || numericComposingInputs.delete(event.target)) {
+      numericComposingInputs.delete(event.target);
+      updateNavigation();
+      if (needsRender) scheduleRender();
+      return;
+    }
     composing = false;
+    composingTarget = null;
     updateLayerDeletionControls();
     if (needsRender) scheduleRender();
   },
@@ -16707,7 +16796,7 @@ function moveGraphOverview(event) {
   updateGraphOverview(false);
 }
 app.addEventListener('keydown', (event) => {
-  if (!event.target.closest('.graph-overview-map') || event.isComposing || composing) return;
+  if (!event.target.closest('.graph-overview-map') || event.isComposing || anyComposing()) return;
   if (event.key === 'Escape' && !drag) {
     event.preventDefault();
     event.stopPropagation();
@@ -16809,6 +16898,8 @@ window.addEventListener('blur', () => {
   lastNameClick = null;
   space = false;
   cancelInteraction();
+  numericComposingInputs.clear();
+  resetComposingAfterBlur(document.activeElement, true);
   updateNavigation();
 });
 app.addEventListener('lostpointercapture', (e) => {
@@ -18526,7 +18617,12 @@ function movePointer(e) {
         e.preventDefault();
         if (!d.started) {
           d.started = true;
-          d.capture.setPointerCapture?.(e.pointerId);
+          try {
+            d.capture.setPointerCapture?.(e.pointerId);
+          } catch {
+            cancelInteraction();
+            return;
+          }
           d.capture.classList.add('scrubbing');
         }
       }
@@ -18555,11 +18651,25 @@ function movePointer(e) {
     if (!d.started && d.capture.value !== d.capture.defaultValue) {
       const text = d.capture.value,
         expected = Number(text) / (d.factor || 1);
+      // Validate before dispatching change: Number("") is 0 and would otherwise
+      // overwrite the authored value before the cancelled scrub returns.
+      if (!text.trim() || !Number.isFinite(expected)) {
+        d.capture.value = d.capture.defaultValue;
+        notify('Expected a finite number', true);
+        cancelInteraction();
+        return;
+      }
       d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
       const node = current().nodes.find((n) => n.id === d.nodeId),
         q = parameter(node, d.key),
-        actual = d.alpha ? q.value.alpha : q.type === 'Vector2' ? q.value[d.axis] : q.value;
-      if (!text.trim() || !Number.isFinite(expected) || actual !== expected) {
+        actual = q
+          ? d.alpha
+            ? q.value.alpha
+            : q.type === 'Vector2'
+              ? q.value[d.axis]
+              : q.value
+          : NaN;
+      if (!q || actual !== expected) {
         cancelInteraction();
         return;
       }
@@ -18596,7 +18706,12 @@ function movePointer(e) {
         return;
       }
       d.started = true;
-      d.capture.setPointerCapture?.(e.pointerId);
+      try {
+        d.capture.setPointerCapture?.(e.pointerId);
+      } catch {
+        cancelInteraction();
+        return;
+      }
       d.capture.classList.add('scrubbing');
     }
     e.preventDefault();
@@ -18627,6 +18742,7 @@ function movePointer(e) {
       d.preview = session.previewSnapshot(d.gesture.gestureId).document;
     } catch (error) {
       notify(error.message, true);
+      cancelInteraction();
       return;
     }
     d.capture.value = String(value * (d.factor || 1));
@@ -18843,7 +18959,11 @@ document.addEventListener('pointercancel', (e) => {
   cancelInteraction();
 });
 document.addEventListener('pointerup', (e) => {
-  if (drag?.pointerId !== undefined && drag.pointerId !== e.pointerId) return;
+  if (drag?.pointerId !== undefined && drag.pointerId !== e.pointerId) {
+    // A missed release must not leave a started numeric drag blocking every key.
+    if (drag.type === 'numeric') cancelInteraction();
+    return;
+  }
   if (drag?.type === 'text-wrap-resize' && !flushWrapResize(drag)) return;
   if (drag?.type === 'repeater-angle' && !repeaterAngleContext(drag.capture)) {
     cancelInteraction();
@@ -20190,7 +20310,7 @@ document.addEventListener('keydown', (event) => {
     !event.target.closest?.('.graph-scroll,.graph-toolbar,.graph-pan-joystick') ||
     event.isComposing ||
     event.keyCode === 229 ||
-    composing
+    anyComposing()
   )
     return;
   // Keep ordinary text Copy, including a native selected text range.
@@ -20237,7 +20357,7 @@ document.addEventListener('keydown', (event) => {
   if (selected && selection.has(selected)) duplicateGraphNodes(selected);
 });
 document.addEventListener('keydown', (e) => {
-  if (navigationExcluded(e.target) || e.isComposing || e.keyCode === 229 || composing) return;
+  if (navigationExcluded(e.target) || e.isComposing || e.keyCode === 229 || anyComposing()) return;
   const viewport = e.target.closest(
     '.canvas-stage,.canvas-toolbar,.graph-scroll,.graph-toolbar,.graph-pan-joystick',
   );
@@ -20369,6 +20489,18 @@ document.addEventListener('keydown', (e) => {
     }
     if (input.dataset.handlePolar || input.dataset.remapOutput !== undefined) {
       e.preventDefault();
+      input.dispatchEvent(new window.Event('change', { bubbles: true }));
+      return;
+    }
+    if (input.dataset.value !== undefined) {
+      e.preventDefault();
+      if (input.type !== 'number' || input.dataset.numericExpression !== undefined) {
+        const raw = input.value;
+        delete input.dataset.numericExpression;
+        input.type = 'number';
+        input.inputMode = '';
+        if (raw.trim() && Number.isFinite(Number(raw))) input.value = String(Number(raw));
+      }
       input.dispatchEvent(new window.Event('change', { bubbles: true }));
       return;
     }

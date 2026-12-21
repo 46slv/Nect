@@ -721,8 +721,9 @@ test('actual character palette and typography inputs scrub atomically, preserve 
   pointer(document, 'pointermove', 124, { pointerId: 8 });
   pointer(document, 'pointerup', 124, { pointerId: 8 });
   assert.equal(saved(), redoBaseline, 'another pointer cannot commit');
+  assert.equal(leading.value, '60', 'a mismatched release cancels the stale preview safely');
   pointer(document, 'pointermove', 124);
-  assert.equal(leading.value, '80', 'preview is visible in the control');
+  assert.equal(leading.value, '60', 'cancelled preview no longer follows the old pointer');
   assert.equal(
     win.leadingCommittedForTest(),
     committedBaseline,
