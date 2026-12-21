@@ -62,7 +62,11 @@ impl BuildIdentity {
         } else {
             "normal"
         };
-        let asset_mode = if cfg!(feature = "custom-protocol") {
+        // Tauri's CLI enables the `tauri/custom-protocol` dependency feature for
+        // production builds instead of this crate's same-named feature. Read the
+        // runtime's own production/dev decision so release EXEs are not
+        // misclassified as dev-server builds (which disabled the portable updater).
+        let asset_mode = if !tauri::is_dev() {
             "static"
         } else {
             "dev-server"
@@ -155,11 +159,19 @@ mod tests {
     fn release_build_requires_static_ordinary_verified_ci_commit() {
         let identity =
             BuildIdentity::compiled("com.nect.svg", Some(env!("CARGO_PKG_VERSION")), false);
-        let expected = cfg!(feature = "custom-protocol")
+        let expected = !tauri::is_dev()
             && !cfg!(feature = "recovery-acceptance-test")
             && option_env!("GITHUB_ACTIONS") == Some("true")
             && option_env!("GITHUB_SHA").is_some_and(is_release_commit);
         assert_eq!(identity.is_release_build, expected);
+        assert_eq!(
+            identity.asset_mode,
+            if tauri::is_dev() {
+                "dev-server"
+            } else {
+                "static"
+            }
+        );
         let expected_short_commit = (option_env!("GITHUB_ACTIONS") == Some("true"))
             .then(|| option_env!("GITHUB_SHA"))
             .flatten()

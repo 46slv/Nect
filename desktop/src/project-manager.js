@@ -197,6 +197,7 @@ export function createProjectManager({
   onOpenRecovery = async () => {},
   onStateChange = () => {},
   onError = () => {},
+  update = null,
   storageKey = PROJECT_MANAGER_VIEW_KEY,
 } = {}) {
   if (!container || typeof container.replaceChildren !== 'function')
@@ -236,6 +237,7 @@ export function createProjectManager({
   let listingRequest = 0;
   let statusMessage = '';
   let statusError = false;
+  let updateStatus = { message: '', error: false };
 
   const root = doc.createElement('section');
   root.className = 'project-manager';
@@ -270,6 +272,48 @@ export function createProjectManager({
       statusEl.classList.toggle('error', statusError);
     }
     if (isError && statusMessage) onError(statusMessage);
+  }
+
+  function updateMarkup() {
+    if (!update || typeof update.getState !== 'function') return '';
+    let state = {};
+    try {
+      state = update.getState() || {};
+    } catch {
+      state = {};
+    }
+    const result = state.result;
+    const latest = result?.status === 'update_available' ? result.latest : null;
+    const short =
+      typeof latest?.shortCommit === 'string' && latest.shortCommit.length >= 8
+        ? latest.shortCommit.slice(0, 8)
+        : typeof latest?.commit === 'string' && latest.commit.length >= 8
+          ? latest.commit.slice(0, 8)
+          : '';
+    let label = 'Check for updates';
+    if (state.applying) label = 'Updating Nect…';
+    else if (state.checking) label = 'Checking for updates…';
+    else if (latest) label = short ? `Update available (${short})` : 'Update available';
+    const disabled = state.checking || state.applying ? ' disabled' : '';
+    const title = latest?.commitSubject ? ` title="${esc(latest.commitSubject)}"` : '';
+    const statusText = esc(updateStatus.message);
+    return `<button type="button" class="pm-update-button${latest ? ' pm-primary' : ''}" data-pm-update-action${title}${disabled}>${esc(label)}</button><output class="pm-update-status" data-pm-update-status data-error="${updateStatus.error ? 'true' : 'false'}" role="status"${updateStatus.message ? '' : ' hidden'}>${statusText}</output>`;
+  }
+
+  function reportUpdateStatus(message, isError = false) {
+    updateStatus = { message: message || '', error: !!isError };
+    const element = sidebarEl.querySelector('[data-pm-update-status]');
+    if (!element) return;
+    element.textContent = updateStatus.message;
+    element.hidden = !updateStatus.message;
+    element.dataset.error = updateStatus.error ? 'true' : 'false';
+  }
+
+  function syncUpdate() {
+    if (!update) return;
+    const region = sidebarEl.querySelector('[data-pm-update-region]');
+    if (region) region.innerHTML = updateMarkup();
+    else renderSidebar();
   }
 
   function visibleProjects() {
@@ -345,11 +389,14 @@ export function createProjectManager({
     const association = state.fileAssociation?.matchesCurrentExe
       ? '<span class="pm-association" data-pm-association="associated">Associated</span>'
       : '<button type="button" class="pm-associate" data-pm-associate>Associate .nect</button>';
+    const updateSection = update
+      ? `<section class="pm-section pm-update-section" aria-label="Updates"><div class="pm-section-head"><h2>Updates</h2></div><div class="pm-update-region" data-pm-update-region>${updateMarkup()}</div></section>`
+      : '';
     sidebarEl.innerHTML = `<div class="pm-brand"><b>Nect</b><small>Projects</small></div><section class="pm-section" aria-label="Libraries"><div class="pm-section-head"><h2>Libraries</h2><button type="button" data-pm-add-location>+ Add Location</button></div><div class="pm-list" data-pm-locations>${locationsMarkup}</div>${
       location
         ? `<div class="pm-location-actions"><button type="button" data-pm-set-default>Set Default</button><button type="button" data-pm-rename-location>Rename</button><button type="button" data-pm-remove-location>Remove</button></div>`
         : ''
-    }</section>${foldersSection}<section class="pm-section" aria-label="Recent"><div class="pm-section-head"><h2>Recent</h2></div><div class="pm-list" data-pm-recent>${recentMarkup}</div></section>${recoverySection}<div class="pm-sidebar-footer" data-pm-association-footer>${association}</div>`;
+    }</section>${foldersSection}<section class="pm-section" aria-label="Recent"><div class="pm-section-head"><h2>Recent</h2></div><div class="pm-list" data-pm-recent>${recentMarkup}</div></section>${recoverySection}${updateSection}<div class="pm-sidebar-footer" data-pm-association-footer>${association}</div>`;
   }
 
   function renderToolbar() {
@@ -858,6 +905,13 @@ export function createProjectManager({
       void registerAssociation();
       return;
     }
+    if (direct('[data-pm-update-action]')) {
+      if (!update || typeof update.onAction !== 'function') return;
+      Promise.resolve(update.onAction()).catch((error) =>
+        reportUpdateStatus(errorMessage(error), true),
+      );
+      return;
+    }
     if (direct('[data-pm-choose-folder]')) {
       void addLocation();
       return;
@@ -969,6 +1023,10 @@ export function createProjectManager({
     reportError(message) {
       setStatus(message, true);
     },
+    reportUpdateStatus(message, isError = false) {
+      reportUpdateStatus(message, isError);
+    },
+    syncUpdate,
     destroy() {
       root.removeEventListener('click', onClick);
       root.removeEventListener('dblclick', onDoubleClick);

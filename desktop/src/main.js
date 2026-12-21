@@ -1690,7 +1690,11 @@ const portableUpdater = createPortableUpdater({
     return approved;
   },
   flushRecovery: () => recovery?.flush(),
-  notify,
+  notify: (text, bad = false) => {
+    notify(text, bad);
+    projectManager?.reportUpdateStatus?.(text, bad);
+  },
+  onStateChange: () => projectManager?.syncUpdate?.(),
   onDialogOpen: () => updateLayerDeletionControls(),
   onDialogClose: () => updateLayerDeletionControls(),
 });
@@ -10701,6 +10705,10 @@ function ensureProjectManager() {
       if (isProjectLibraryState(state)) libraryState = state;
     },
     onError: (message) => notify(message, true),
+    update: {
+      getState: () => portableUpdater.getState(),
+      onAction: () => portableUpdater.handlePrimaryAction(app),
+    },
   });
   return projectManager;
 }
@@ -10712,6 +10720,7 @@ function showProjectManager() {
   if (projectManagerHost) projectManagerHost.hidden = false;
   app.hidden = true;
   document.body.classList.add('project-manager-active');
+  controller.syncUpdate?.();
   void controller.refresh();
 }
 function leaveProjectManager() {
@@ -10720,6 +10729,7 @@ function leaveProjectManager() {
   if (projectManagerHost) projectManagerHost.hidden = true;
   app.hidden = false;
   document.body.classList.remove('project-manager-active');
+  portableUpdater.sync(app);
 }
 async function refreshLibraryState() {
   const next = await projectLibrary.getState();
@@ -20021,7 +20031,9 @@ function closeHasPendingEdits() {
     input = document.activeElement;
   return !!(
     documents.hasDraft() ||
-    document.querySelector('dialog[open]') ||
+    // The portable update dialog owns its unsaved guard; counting itself as an
+    // active editor dialog blocked its own Update & Restart button.
+    document.querySelector('dialog[open]:not(.portable-update-dialog)') ||
     hslPicker.element ||
     sharedColors.editing ||
     variableAction ||

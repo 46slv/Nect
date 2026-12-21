@@ -198,6 +198,46 @@ impl ApplyResult {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub stage: String,
+    pub message: String,
+    pub downloaded: Option<u64>,
+    pub total: Option<u64>,
+    pub percent: Option<u8>,
+}
+
+impl UpdateProgress {
+    fn stage(stage: &str, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.into(),
+            message: message.into(),
+            downloaded: None,
+            total: None,
+            percent: None,
+        }
+    }
+
+    fn downloading(downloaded: u64, total: u64) -> Self {
+        let percent = if total == 0 {
+            0
+        } else {
+            downloaded
+                .saturating_mul(100)
+                .min(total.saturating_mul(100))
+                / total
+        };
+        Self {
+            stage: "downloading".into(),
+            message: format!("Downloading update… {percent}%"),
+            downloaded: Some(downloaded),
+            total: Some(total),
+            percent: Some(percent.min(100) as u8),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchFailure {
     Offline(String),
@@ -502,9 +542,18 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 /// Download a verified metadata file into the sibling temp path. The current
 /// executable is never touched here. On failure the temp file is removed.
+#[cfg(test)]
 pub fn download_and_verify_update(
     metadata: &LatestMetadata,
     exe: &Path,
+) -> Result<PathBuf, (String, String)> {
+    download_and_verify_update_with_progress(metadata, exe, &mut |_| {})
+}
+
+fn download_and_verify_update_with_progress(
+    metadata: &LatestMetadata,
+    exe: &Path,
+    on_progress: &mut dyn FnMut(UpdateProgress),
 ) -> Result<PathBuf, (String, String)> {
     metadata
         .validate()
@@ -526,7 +575,23 @@ pub fn download_and_verify_update(
             ));
         }
     };
-    let download = http_download_to_writer(&metadata.download_url, metadata.size, &mut file);
+    on_progress(UpdateProgress::stage("downloading", "Downloading update…"));
+    let mut last_percent: Option<u8> = None;
+    let download = {
+        let mut report_progress = |downloaded: u64| {
+            let update = UpdateProgress::downloading(downloaded, metadata.size);
+            if update.percent != last_percent {
+                last_percent = update.percent;
+                on_progress(update);
+            }
+        };
+        http_download_to_writer(
+            &metadata.download_url,
+            metadata.size,
+            &mut file,
+            &mut report_progress,
+        )
+    };
     let flush = file.flush();
     drop(file);
     if let Err(error) = download {
@@ -558,6 +623,10 @@ pub fn download_and_verify_update(
             format!("Cannot finish writing the update: {error}"),
         ));
     }
+    on_progress(UpdateProgress::stage(
+        "verifying",
+        "Verifying update size and SHA-256…",
+    ));
     if let Err(message) = verify_update_file(&temp_path, metadata.size, &metadata.sha256) {
         let reason = if message.contains("SHA-256") {
             "checksum-mismatch"
@@ -757,7 +826,15 @@ fn spawn_swap_helper(exe: &Path, temp: &Path, backup: &Path) -> Result<(), Strin
 
 /// Download, verify, and launch the hidden replacement helper. The caller is
 /// responsible for exiting the current app after the helper has been spawned.
+#[cfg(test)]
 pub fn apply_update_blocking(current: &CurrentBuildInfo) -> ApplyResult {
+    apply_update_blocking_with_progress(current, &mut |_| {})
+}
+
+pub fn apply_update_blocking_with_progress(
+    current: &CurrentBuildInfo,
+    on_progress: &mut dyn FnMut(UpdateProgress),
+) -> ApplyResult {
     if !current.is_release_build {
         return ApplyResult::not_applied(
             "dev_build",
@@ -796,12 +873,16 @@ pub fn apply_update_blocking(current: &CurrentBuildInfo) -> ApplyResult {
             );
         }
     };
-    let temp = match download_and_verify_update(&latest, &exe) {
+    let temp = match download_and_verify_update_with_progress(&latest, &exe, on_progress) {
         Ok(path) => path,
         Err((reason, message)) => {
             return ApplyResult::not_applied("failed", &reason, message, true);
         }
     };
+    on_progress(UpdateProgress::stage(
+        "restarting",
+        "Update verified. Restarting Nect…",
+    ));
     let backup = update_backup_path(&exe);
     if let Err(error) = spawn_swap_helper(&exe, &temp, &backup) {
         let _ = fs::remove_file(&temp);
@@ -861,11 +942,14 @@ pub async fn check_for_update(
 pub async fn apply_portable_update(
     app: tauri::AppHandle,
     identity: tauri::State<'_, BuildIdentity>,
+    on_progress: tauri::ipc::Channel<UpdateProgress>,
 ) -> Result<ApplyResult, String> {
     let current = CurrentBuildInfo::from(identity.inner());
-    let result = match tauri::async_runtime::spawn_blocking({
-        let current = current.clone();
-        move || apply_update_blocking(&current)
+    let progress = on_progress.clone();
+    let result = match tauri::async_runtime::spawn_blocking(move || {
+        apply_update_blocking_with_progress(&current, &mut |update| {
+            let _ = progress.send(update);
+        })
     })
     .await
     {
@@ -1279,6 +1363,7 @@ fn http_download_to_writer(
     url: &str,
     max_bytes: u64,
     writer: &mut impl Write,
+    on_progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
     let mut current = validate_download_url(url)
         .map_err(|message| DownloadError::Http(FetchFailure::InvalidMetadata(message)))?;
@@ -1317,10 +1402,14 @@ fn http_download_to_writer(
         if status != 200 {
             return Err(DownloadError::Http(status_failure(status)));
         }
+        let mut downloaded: u64 = 0;
         response.read_into(max_bytes, |chunk| {
             writer
                 .write_all(chunk)
-                .map_err(|error| DownloadError::Write(error.to_string()))
+                .map_err(|error| DownloadError::Write(error.to_string()))?;
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            on_progress(downloaded);
+            Ok(())
         })?;
         return Ok(());
     }
@@ -1334,6 +1423,7 @@ fn http_download_to_writer(
     _url: &str,
     _max_bytes: u64,
     _writer: &mut impl Write,
+    _on_progress: &mut dyn FnMut(u64),
 ) -> Result<(), DownloadError> {
     Err(DownloadError::Http(FetchFailure::Offline(
         "HTTPS updates are supported only on Windows".into(),
@@ -1705,10 +1795,37 @@ mod tests {
 
     #[test]
     fn apply_rejects_dev_build_before_download() {
-        let result = apply_update_blocking(&current(COMMIT_B, false));
+        let mut progress = Vec::new();
+        let result =
+            apply_update_blocking_with_progress(&current(COMMIT_B, false), &mut |update| {
+                progress.push(update)
+            });
         assert!(!result.applied);
         assert_eq!(result.reason.as_deref(), Some("dev-build"));
         assert_eq!(result.status, "dev_build");
+        assert!(progress.is_empty());
+    }
+
+    #[test]
+    fn progress_payload_reports_download_percentage_and_stages() {
+        let downloading = UpdateProgress::downloading(512, 1024);
+        assert_eq!(downloading.stage, "downloading");
+        assert_eq!(downloading.message, "Downloading update… 50%");
+        assert_eq!(downloading.downloaded, Some(512));
+        assert_eq!(downloading.total, Some(1024));
+        assert_eq!(downloading.percent, Some(50));
+        assert_eq!(
+            serde_json::to_string(&downloading).unwrap(),
+            r#"{"stage":"downloading","message":"Downloading update… 50%","downloaded":512,"total":1024,"percent":50}"#
+        );
+
+        let verifying = UpdateProgress::stage("verifying", "Verifying update size and SHA-256…");
+        assert_eq!(verifying.percent, None);
+        assert_eq!(verifying.message, "Verifying update size and SHA-256…");
+        let restarting = UpdateProgress::stage("restarting", "Update verified. Restarting Nect…");
+        assert_eq!(restarting.stage, "restarting");
+        assert_eq!(UpdateProgress::downloading(200, 100).percent, Some(100));
+        assert_eq!(UpdateProgress::downloading(1, 0).percent, Some(0));
     }
 
     #[test]
