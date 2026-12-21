@@ -35,6 +35,14 @@ const driveLocation = {
   kind: 'google_drive',
   addedAtMs: 1700000000001,
 };
+const documentsDefaultPath = 'C:\\Users\\shiro\\Documents\\Nect Projects';
+const documentsDefaultLocation = {
+  id: 'loc-documents',
+  name: 'Nect Projects',
+  path: documentsDefaultPath,
+  kind: 'local',
+  addedAtMs: 1700000000002,
+};
 const fileRecord = (path, locationId, folder, contents, modifiedAtMs) => {
   const fileName = path.split('\\').pop();
   const name = fileName.replace(/\.(?:nect|json)$/i, '');
@@ -84,6 +92,8 @@ async function installTauriMock(page, initial) {
       fileAssociation: structuredClone(initial.fileAssociation),
       recoveryCopies: structuredClone(initial.recoveryCopies),
       startupOpenPath: initial.startupOpenPath,
+      suggestedDefaultPath: initial.suggestedDefaultPath ?? null,
+      defaultLocation: initial.defaultLocation ? structuredClone(initial.defaultLocation) : null,
       chooseUnsavedResult: initial.chooseUnsavedResult,
       chooseUnsavedCalls: [],
       calls: [],
@@ -206,7 +216,24 @@ async function installTauriMock(page, initial) {
               recentFiles: structuredClone(mock.recentFiles),
               fileAssociation: structuredClone(mock.fileAssociation),
               startupOpenPath: mock.startupOpenPath,
+              suggestedDefaultPath: mock.suggestedDefaultPath,
             };
+          case 'ensure_default_project_location': {
+            if (!mock.defaultLocation)
+              throw Error('The standard Documents folder is not available');
+            let target = mock.locations.find(
+              (entry) =>
+                entry.id === mock.defaultLocation.id ||
+                entry.path.toLowerCase() === mock.defaultLocation.path.toLowerCase(),
+            );
+            if (!target) {
+              target = structuredClone(mock.defaultLocation);
+              mock.locations.push(target);
+              if (!mock.folders.has(`${target.id}|`)) mock.folders.set(`${target.id}|`, []);
+            }
+            mock.defaultLocationId = target.id;
+            return structuredClone(target);
+          }
           case 'consume_startup_open_file': {
             const path = mock.startupOpenPath;
             mock.startupOpenPath = null;
@@ -431,6 +458,7 @@ let server = null;
 let baseURL = process.env.BASE_URL;
 let page1 = null;
 let page2 = null;
+let page3 = null;
 const errors = [];
 try {
   if (!baseURL) {
@@ -901,11 +929,115 @@ try {
   await page2.locator('#app:not([hidden]) .canvas-stage').waitFor();
   assert.equal(await page2.locator('[data-project-manager]').isHidden(), true);
 
+  // ---------------------------------------------------------------------------
+  // Standard Documents library: first run starts with Nect Projects registered
+  // and selected as default, New Project presets that location, and removing
+  // every location leaves an empty state that can restore the default in one
+  // click without duplicating the registration.
+  // ---------------------------------------------------------------------------
+  page3 = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  track(page3);
+  page3.setDefaultTimeout(20000);
+  await page3.route(/\.(?:ttf|otf|ttc|otc|woff2?)(?:\?|$)/i, (route) => route.abort());
+  await installTauriMock(page3, {
+    ...initialConfig(),
+    locations: [documentsDefaultLocation],
+    defaultLocationId: documentsDefaultLocation.id,
+    defaultLocation: documentsDefaultLocation,
+    suggestedDefaultPath: documentsDefaultPath,
+    pickQueue: [],
+    folders: { [`${documentsDefaultLocation.id}|`]: [] },
+    files: [],
+  });
+  await page3.goto(baseURL);
+  await page3.waitForFunction(() => !!window.nect);
+  const manager3 = page3.locator('[data-project-manager]');
+  await manager3.waitFor({ state: 'visible' });
+  const standardLocation = page3.locator('[data-pm-location="loc-documents"]');
+  await standardLocation.waitFor();
+  assert.match(await standardLocation.textContent(), /Nect Projects/);
+  assert.equal(await standardLocation.locator('[data-badge="default"]').textContent(), 'Default');
+  assert.equal(
+    await page3.locator('[data-pm-select-location="loc-documents"]').getAttribute('aria-current'),
+    'true',
+    'standard Documents library is selected on first run',
+  );
+  assert.equal(await page3.locator('[data-pm-choose-folder]').count(), 0);
+
+  await page3.locator('[data-pm-new]').click();
+  const defaultDialog = page3.locator('.new-project-dialog[open]');
+  await defaultDialog.waitFor();
+  assert.equal(
+    await defaultDialog.locator('[name="locationId"]').inputValue(),
+    'loc-documents',
+    'New Project presets the standard library as save location',
+  );
+  assert.match(
+    await defaultDialog.locator('[data-selected-subpath]').textContent(),
+    /Nect Projects/,
+  );
+  await defaultDialog.locator('[name="projectName"]').fill('Default Project');
+  await defaultDialog.locator('button[type="submit"]').click();
+  await defaultDialog.waitFor({ state: 'detached' });
+  await page3.locator('#app:not([hidden]) .canvas-stage').waitFor();
+  await page3.waitForFunction(
+    (path) => window.nect.fileState.binding?.path === path,
+    'C:\\Users\\shiro\\Documents\\Nect Projects\\Default Project.nect',
+  );
+  const defaultCreateCall = (await calls(page3, 'create_project_in_library')).at(-1);
+  assert.equal(defaultCreateCall.args.locationId, 'loc-documents');
+  assert.equal(defaultCreateCall.args.projectName, 'Default Project');
+  assert.equal(
+    await page3.evaluate(() =>
+      window.__mock.files.has('C:\\Users\\shiro\\Documents\\Nect Projects\\Default Project.nect'),
+    ),
+    true,
+  );
+
+  await page3.locator('[data-action="project-manager"]').click();
+  await manager3.waitFor({ state: 'visible' });
+  await page3.locator('[data-pm-location="loc-documents"]').waitFor();
+  await page3.locator('[data-pm-remove-location]').click();
+  await page3.locator('[data-pm-use-default-folder]').waitFor();
+  assert.equal(await page3.locator('[data-pm-location]').count(), 0);
+  assert.equal(await page3.locator('[data-pm-choose-folder]').count(), 1);
+  assert.equal(await page3.locator('[data-pm-use-default-folder]').count(), 1);
+  assert.equal(await page3.locator('[data-pm-default-path]').textContent(), documentsDefaultPath);
+  assert.match(
+    await page3.locator('[data-pm-use-default-folder]').textContent(),
+    /^Use Default Folder$/,
+  );
+  assert.match(
+    await page3.locator('[data-pm-choose-folder]').textContent(),
+    /^Choose Project Folder…$/,
+  );
+
+  await page3.locator('[data-pm-use-default-folder]').click();
+  await page3.locator('[data-pm-location="loc-documents"]').waitFor();
+  assert.equal(await page3.locator('[data-pm-location="loc-documents"]').count(), 1);
+  assert.equal(
+    await page3.locator('[data-pm-select-location="loc-documents"]').getAttribute('aria-current'),
+    'true',
+  );
+  assert.equal(
+    await page3.locator('[data-pm-location="loc-documents"] [data-badge="default"]').textContent(),
+    'Default',
+  );
+  assert.equal(await page3.locator('[data-pm-use-default-folder]').count(), 0);
+  assert.equal((await calls(page3, 'ensure_default_project_location')).length, 1);
+  assert.equal(
+    await page3.evaluate(
+      () => window.__mock.locations.filter((entry) => entry.id === 'loc-documents').length,
+    ),
+    1,
+  );
+
   assert.deepEqual(errors, []);
   console.log(
-    'PASS project manager: manager startup, libraries/badges/folders, Illustrator new-project A4 mm & orientation, library create/save/Ctrl+S/thumbnail, grid/list/search/menus, double-click reopen, nect://open-file, .nect association, CLI startup and manager close.',
+    'PASS project manager: manager startup, libraries/badges/folders, Illustrator new-project A4 mm & orientation, library create/save/Ctrl+S/thumbnail, grid/list/search/menus, double-click reopen, nect://open-file, .nect association, CLI startup, standard Documents default library first-run/restore and manager close.',
   );
 } finally {
+  await page3?.close().catch(() => {});
   await page2?.close().catch(() => {});
   await page1?.close().catch(() => {});
   await browser?.close().catch(() => {});

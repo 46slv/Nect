@@ -79,11 +79,16 @@ const emptyLibraryState = () => ({
   recentFiles: [],
   fileAssociation: emptyFileAssociation(),
   startupOpenPath: null,
+  suggestedDefaultPath: null,
 });
 // Wave 1 project-library IPC. Desktop only; browser fallbacks stay inert.
 export async function getProjectLibraryState() {
   if (!desktop) return emptyLibraryState();
   return invoke('get_project_library_state').catch(nativeError);
+}
+export async function ensureDefaultProjectLocation() {
+  if (!desktop) return null;
+  return invoke('ensure_default_project_location').catch(nativeError);
 }
 export async function pickAndAddProjectLocation() {
   if (!desktop) return null;

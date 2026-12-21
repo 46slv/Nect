@@ -26,7 +26,10 @@ function createFakeLibrary(options = {}) {
         matchesCurrentExe: false,
       },
     ),
+    suggestedDefaultPath:
+      typeof options.suggestedDefaultPath === 'string' ? options.suggestedDefaultPath : null,
   };
+  const defaultLocation = options.defaultLocation ? structuredClone(options.defaultLocation) : null;
   const listings = new Map(Object.entries(options.listings ?? {}));
   const calls = [];
   const pickQueue = [...(options.pickQueue ?? [])];
@@ -59,6 +62,21 @@ function createFakeLibrary(options = {}) {
       calls.push(['getState']);
       failIfNeeded('getState');
       return structuredClone(state);
+    },
+    async ensureDefaultLocation() {
+      calls.push(['ensureDefaultLocation']);
+      failIfNeeded('ensureDefaultLocation');
+      if (!defaultLocation) throw Error('The standard Documents folder is not available');
+      let existing = state.locations.find(
+        (entry) => entry.id === defaultLocation.id || entry.path === defaultLocation.path,
+      );
+      if (!existing) {
+        existing = structuredClone(defaultLocation);
+        state.locations.push(existing);
+        listingFor(existing.id, '');
+      }
+      state.defaultLocationId = existing.id;
+      return structuredClone(existing);
     },
     async pickAndAddLocation() {
       calls.push(['pickAndAddLocation']);
@@ -302,7 +320,7 @@ test('project manager helpers format, filter and sort library entries', () => {
   assert.equal(filterProjectEntries(files, '  ').length, 3);
 });
 
-test('empty library offers Choose Project Folder, Open File and New Project without prose', async (t) => {
+test('empty library offers Choose Project Folder, Use Default Folder, Open File and New Project without prose', async (t) => {
   const win = setupDom(t);
   const library = createFakeLibrary({
     pickQueue: [sampleLocations()[0]],
@@ -315,6 +333,9 @@ test('empty library offers Choose Project Folder, Open File and New Project with
   assert.equal(view.$$('[data-pm-location]').length, 0);
   assert.ok(view.$('[data-pm-choose-folder]'));
   assert.match(view.$('[data-pm-choose-folder]').textContent, /Choose Project Folder/);
+  assert.ok(view.$('[data-pm-use-default-folder]'));
+  assert.match(view.$('[data-pm-use-default-folder]').textContent, /Use Default Folder/);
+  assert.equal(view.$('[data-pm-default-path]'), null);
   assert.ok(view.$('[data-pm-open-file]'));
   assert.match(view.$('[data-pm-open-file]').textContent, /Open File/);
   assert.ok(view.$('[data-pm-new]'));
@@ -344,6 +365,69 @@ test('empty library offers Choose Project Folder, Open File and New Project with
   assert.ok(view.$('[data-pm-new-folder]'));
   assert.equal(view.$('[data-pm-up]').disabled, true);
   assert.equal(view.$('[data-pm-recent]').textContent.includes('No recent projects'), true);
+});
+
+test('Use Default Folder restores the standard Documents library from the empty state', async (t) => {
+  const win = setupDom(t);
+  const defaultPath = 'C:\\Users\\shiro\\Documents\\Nect Projects';
+  const defaultLocation = {
+    id: 'loc-documents',
+    name: 'Nect Projects',
+    path: defaultPath,
+    kind: 'local',
+    addedAtMs: 3,
+  };
+  const library = createFakeLibrary({
+    defaultLocation,
+    suggestedDefaultPath: defaultPath,
+  });
+  const view = mount(win, library);
+  await view.manager.refresh();
+  assert.equal(view.$$('[data-pm-location]').length, 0);
+  assert.equal(view.$('[data-pm-default-path]').textContent, defaultPath);
+  assert.equal(view.$('[data-pm-use-default-folder]').disabled, false);
+
+  view.$('[data-pm-use-default-folder]').click();
+  await until(() => view.$$('[data-pm-location]').length === 1, 'default library restored');
+  assert.deepEqual(library.calls.filter(([name]) => name === 'ensureDefaultLocation').length, 1);
+  assert.equal(
+    view.$('[data-pm-select-location="loc-documents"]').getAttribute('aria-current'),
+    'true',
+  );
+  assert.equal(
+    view.$('[data-pm-location="loc-documents"] .pm-location-name').textContent,
+    'Nect Projects',
+  );
+  assert.equal(
+    view.$('[data-pm-location="loc-documents"] [data-badge="default"]').textContent,
+    'Default',
+  );
+  assert.equal(view.$('[data-pm-choose-folder]'), null);
+  assert.equal(view.$('[data-pm-use-default-folder]'), null);
+  assert.equal(view.$('[data-pm-default-path]'), null);
+  assert.ok(view.$('[data-pm-search]'));
+});
+
+test('Use Default Folder reports a missing standard folder without changing the empty state', async (t) => {
+  const win = setupDom(t);
+  const library = createFakeLibrary({
+    suggestedDefaultPath: 'C:\\Users\\shiro\\Documents\\Nect Projects',
+  });
+  library.failNext(
+    'ensureDefaultLocation',
+    Error('The standard Documents folder is not available'),
+  );
+  const view = mount(win, library);
+  await view.manager.refresh();
+  view.$('[data-pm-use-default-folder]').click();
+  await until(
+    () => view.$('[data-pm-status]').textContent.includes('standard Documents folder'),
+    'error status',
+  );
+  assert.equal(view.$$('[data-pm-location]').length, 0);
+  assert.ok(view.$('[data-pm-choose-folder]'));
+  assert.ok(view.$('[data-pm-use-default-folder]'));
+  assert.equal(view.$('[data-pm-status]').classList.contains('error'), true);
 });
 
 test('locations add/switch, badges, Set Default, Rename and Remove are independent controls', async (t) => {

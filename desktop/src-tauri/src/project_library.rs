@@ -34,6 +34,7 @@ const MAX_NAME_CHARS: usize = 100;
 const MAX_LOCATION_NAME_CHARS: usize = 120;
 const CONFIG_FILE_NAME: &str = "project-library-v1.json";
 const THUMBNAILS_DIR_NAME: &str = "thumbnails-v1";
+const DEFAULT_PROJECTS_DIR_NAME: &str = "Nect Projects";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +68,11 @@ pub struct LibraryConfig {
     pub default_location_id: Option<String>,
     pub locations: Vec<Location>,
     pub recent_files: Vec<RecentFile>,
+    /// Whether the standard Documents library was either created or already
+    /// decided against on an earlier run. Explicit removal keeps this true so
+    /// the folder is not silently re-registered on the next launch.
+    #[serde(default)]
+    pub default_location_initialized: bool,
 }
 
 impl Default for LibraryConfig {
@@ -76,6 +82,7 @@ impl Default for LibraryConfig {
             default_location_id: None,
             locations: Vec::new(),
             recent_files: Vec::new(),
+            default_location_initialized: false,
         }
     }
 }
@@ -88,6 +95,8 @@ pub struct LibraryState {
     pub recent_files: Vec<RecentFile>,
     pub file_association: FileAssociationStatus,
     pub startup_open_path: Option<String>,
+    /// Standard Documents library path for UI guidance and manual restore.
+    pub suggested_default_path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -486,11 +495,19 @@ pub struct LibraryCore {
     config: LibraryConfig,
     approved_paths: HashSet<String>,
     startup_open_path: Option<String>,
+    default_project_root: Option<PathBuf>,
     sequence: u64,
 }
 
 impl LibraryCore {
-    pub fn open(root: PathBuf) -> Result<Self, String> {
+    /// Opens the library with the OS Documents directory as the standard
+    /// project folder parent. `None` disables automatic library creation so
+    /// tests and environments without a resolvable Documents folder never
+    /// guess at, or write to, a user profile location.
+    pub fn open_with_default_project_root(
+        root: PathBuf,
+        default_project_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(|error| error.to_string())?;
         let config_path = root.join(CONFIG_FILE_NAME);
         let thumbs_dir = root.join(THUMBNAILS_DIR_NAME);
@@ -515,8 +532,15 @@ impl LibraryCore {
             config,
             approved_paths: HashSet::new(),
             startup_open_path: None,
+            default_project_root,
             sequence: 0,
         })
+    }
+
+    fn standard_projects_dir(&self) -> Option<PathBuf> {
+        self.default_project_root
+            .as_ref()
+            .map(|root| root.join(DEFAULT_PROJECTS_DIR_NAME))
     }
 
     fn save_config(&self) -> Result<(), String> {
@@ -534,7 +558,69 @@ impl LibraryCore {
             recent_files: self.config.recent_files.clone(),
             file_association: association,
             startup_open_path: self.startup_open_path.clone(),
+            suggested_default_path: self
+                .standard_projects_dir()
+                .map(|path| path.to_string_lossy().into_owned()),
         }
+    }
+
+    /// First-run behaviour: when no location has ever been registered, create
+    /// and register the standard Documents library. Existing custom libraries
+    /// stay untouched and explicit removals are not undone on a later launch.
+    fn auto_initialize_default_location(&mut self) -> Result<(), String> {
+        if self.config.default_location_initialized {
+            return Ok(());
+        }
+        if !self.config.locations.is_empty() || self.standard_projects_dir().is_none() {
+            // Either the user already has libraries, or no Documents folder is
+            // resolvable. Remember the decision when we can so removing every
+            // later location does not silently reintroduce the standard one.
+            if !self.config.locations.is_empty() {
+                self.config.default_location_initialized = true;
+                self.save_config()?;
+            }
+            return Ok(());
+        }
+        // A failure to create the standard folder must not hide the manager or
+        // the existing Choose Project Folder path; it can retry on a later load.
+        let _ = self.ensure_default_location();
+        Ok(())
+    }
+
+    /// Opens or creates the standard Documents library and makes it the
+    /// default. Existing registrations of the same path are reused.
+    fn ensure_default_location(&mut self) -> Result<Location, String> {
+        let path = self
+            .standard_projects_dir()
+            .ok_or_else(|| "The standard Documents folder is not available".to_string())?;
+        fs::create_dir_all(&path)
+            .map_err(|error| format!("Could not create the default project folder: {error}"))?;
+        let canonical = canonical_existing(&path)?;
+        let identity = path_identity(&canonical);
+        let existing = self
+            .config
+            .locations
+            .iter()
+            .find(|location| {
+                let stored = Path::new(&location.path);
+                path_identity(stored) == identity
+                    || canonical_existing(stored)
+                        .is_ok_and(|resolved| path_identity(&resolved) == identity)
+            })
+            .cloned();
+        let location = match existing {
+            Some(location) => location,
+            None => self.add_location(&path)?,
+        };
+        self.config.default_location_id = Some(location.id.clone());
+        self.config.default_location_initialized = true;
+        self.save_config()?;
+        Ok(location)
+    }
+
+    pub fn state_with_auto_init(&mut self, association: FileAssociationStatus) -> LibraryState {
+        let _ = self.auto_initialize_default_location();
+        self.state_with(association)
     }
 
     fn location(&self, id: &str) -> Result<Location, String> {
@@ -619,6 +705,7 @@ impl LibraryCore {
             added_at_ms: now_ms(),
         };
         self.config.locations.push(location.clone());
+        self.config.default_location_initialized = true;
         if self.config.default_location_id.is_none() {
             self.config.default_location_id = Some(id);
         }
@@ -667,6 +754,9 @@ impl LibraryCore {
                 .get(index)
                 .map(|location| location.id.clone());
         }
+        // An explicit removal is final: never restore the standard library
+        // automatically on a later launch.
+        self.config.default_location_initialized = true;
         self.save_config()
     }
 
@@ -1187,9 +1277,15 @@ impl LibraryCore {
 pub struct ProjectLibrary(pub Mutex<Option<Result<LibraryCore, String>>>);
 
 impl ProjectLibrary {
-    pub fn initialize(&self, root: Result<PathBuf, String>) {
+    pub fn initialize_with_default_root(
+        &self,
+        root: Result<PathBuf, String>,
+        default_project_root: Option<PathBuf>,
+    ) {
         if let Ok(mut state) = self.0.lock() {
-            *state = Some(root.and_then(LibraryCore::open));
+            *state = Some(root.and_then(|root| {
+                LibraryCore::open_with_default_project_root(root, default_project_root)
+            }));
         }
     }
 
@@ -1222,7 +1318,11 @@ impl ProjectLibrary {
     }
 
     pub fn state_with(&self, association: FileAssociationStatus) -> Result<LibraryState, String> {
-        self.access(|core| Ok(core.state_with(association)))
+        self.access(|core| Ok(core.state_with_auto_init(association)))
+    }
+
+    pub fn ensure_default_location(&self) -> Result<Location, String> {
+        self.access(|core| core.ensure_default_location())
     }
 }
 
@@ -1231,6 +1331,13 @@ pub fn get_project_library_state(
     library: tauri::State<'_, ProjectLibrary>,
 ) -> Result<LibraryState, String> {
     library.state_with(crate::file_association::current_status())
+}
+
+#[tauri::command]
+pub fn ensure_default_project_location(
+    library: tauri::State<'_, ProjectLibrary>,
+) -> Result<Location, String> {
+    library.ensure_default_location()
 }
 
 #[tauri::command]
@@ -1410,7 +1517,7 @@ mod tests {
         let outside_dir = base_dir.join("outside");
         fs::create_dir_all(&library_dir).unwrap();
         fs::create_dir_all(&outside_dir).unwrap();
-        let core = LibraryCore::open(app_root.clone()).unwrap();
+        let core = LibraryCore::open_with_default_project_root(app_root.clone(), None).unwrap();
         Fixture {
             _base: base,
             app_root,
@@ -1467,7 +1574,8 @@ mod tests {
         assert_eq!(duplicate.id, second.id);
         assert_eq!(f.core.config.locations.len(), 2);
 
-        let restored = LibraryCore::open(f.app_root.clone()).unwrap();
+        let restored =
+            LibraryCore::open_with_default_project_root(f.app_root.clone(), None).unwrap();
         assert_eq!(restored.config.locations.len(), 2);
         assert_eq!(
             restored.config.default_location_id.as_deref(),
@@ -1535,7 +1643,7 @@ mod tests {
         assert_eq!(f.core.config.default_location_id, None);
         assert!(f.core.default_location_dir().is_none());
         assert_eq!(
-            LibraryCore::open(f.app_root.clone())
+            LibraryCore::open_with_default_project_root(f.app_root.clone(), None)
                 .unwrap()
                 .config
                 .locations
@@ -2231,27 +2339,228 @@ mod tests {
         assert_eq!(value["locations"][0]["path"], location.path);
     }
 
+    fn default_root_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let base = tempfile::tempdir().unwrap();
+        let base_dir = canonical_existing(base.path()).unwrap();
+        let app_root = base_dir.join("appdata");
+        let documents_root = base_dir.join("Documents");
+        fs::create_dir_all(&documents_root).unwrap();
+        (base, app_root, documents_root)
+    }
+
+    #[test]
+    fn first_run_creates_and_registers_the_standard_documents_library() {
+        let (_base, app_root, documents_root) = default_root_fixture();
+        let expected_dir = documents_root.join(DEFAULT_PROJECTS_DIR_NAME);
+        let library = ProjectLibrary::default();
+        library.initialize_with_default_root(Ok(app_root.clone()), Some(documents_root.clone()));
+
+        let state = library.state_with(association()).unwrap();
+        assert!(expected_dir.is_dir());
+        assert_eq!(state.locations.len(), 1);
+        let location = &state.locations[0];
+        assert_eq!(location.name, "Nect Projects");
+        assert_eq!(location.kind, LocationKind::Local);
+        assert_eq!(
+            PathBuf::from(&location.path),
+            canonical_existing(&expected_dir).unwrap()
+        );
+        assert_eq!(
+            state.default_location_id.as_deref(),
+            Some(location.id.as_str())
+        );
+        assert_eq!(
+            state.suggested_default_path.as_deref(),
+            Some(expected_dir.to_string_lossy().as_ref())
+        );
+
+        let raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(app_root.join(CONFIG_FILE_NAME)).unwrap())
+                .unwrap();
+        assert_eq!(raw["defaultLocationInitialized"], true);
+        assert_eq!(raw["defaultLocationId"], location.id);
+
+        // A second launch reuses the same registration and never duplicates it.
+        let reopened = ProjectLibrary::default();
+        reopened.initialize_with_default_root(Ok(app_root.clone()), Some(documents_root.clone()));
+        let again = reopened.state_with(association()).unwrap();
+        assert_eq!(again.locations.len(), 1);
+        assert_eq!(again.locations[0].id, location.id);
+        assert_eq!(
+            again.default_location_id.as_deref(),
+            Some(location.id.as_str())
+        );
+    }
+
+    #[test]
+    fn existing_custom_library_is_preserved_when_the_default_feature_appears() {
+        let (_base, app_root, documents_root) = default_root_fixture();
+        let custom_dir = canonical_existing(&documents_root)
+            .unwrap()
+            .join("Client work");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom = Location {
+            id: "custom-location-id".into(),
+            name: "Client work".into(),
+            path: custom_dir.to_string_lossy().into_owned(),
+            kind: LocationKind::Local,
+            added_at_ms: 42,
+        };
+        let legacy = serde_json::json!({
+            "version": 1,
+            "defaultLocationId": custom.id,
+            "locations": [custom],
+            "recentFiles": [],
+        });
+        fs::create_dir_all(&app_root).unwrap();
+        fs::write(
+            app_root.join(CONFIG_FILE_NAME),
+            serde_json::to_string_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        let library = ProjectLibrary::default();
+        library.initialize_with_default_root(Ok(app_root.clone()), Some(documents_root.clone()));
+        let state = library.state_with(association()).unwrap();
+        assert_eq!(state.locations, vec![custom.clone()]);
+        assert_eq!(
+            state.default_location_id.as_deref(),
+            Some(custom.id.as_str())
+        );
+        assert!(!documents_root.join(DEFAULT_PROJECTS_DIR_NAME).exists());
+
+        let raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(app_root.join(CONFIG_FILE_NAME)).unwrap())
+                .unwrap();
+        assert_eq!(raw["defaultLocationInitialized"], true);
+        assert_eq!(raw["defaultLocationId"], custom.id);
+        assert_eq!(raw["locations"][0]["name"], "Client work");
+
+        // An existing custom library is not replaced even if the standard one
+        // is later requested explicitly without removing the custom one.
+        let mut core =
+            LibraryCore::open_with_default_project_root(app_root, Some(documents_root.clone()))
+                .unwrap();
+        core.state_with_auto_init(association());
+        let ensured = core.ensure_default_location().unwrap();
+        assert_eq!(ensured.name, "Nect Projects");
+        assert_eq!(core.config.locations.len(), 2);
+        assert_eq!(
+            core.config.locations[0].name, "Client work",
+            "custom registration keeps its place and name"
+        );
+        assert_eq!(
+            core.config.default_location_id.as_deref(),
+            Some(ensured.id.as_str())
+        );
+    }
+
+    #[test]
+    fn explicit_removal_keeps_the_standard_library_removed_after_restart() {
+        let (_base, app_root, documents_root) = default_root_fixture();
+        let mut core = LibraryCore::open_with_default_project_root(
+            app_root.clone(),
+            Some(documents_root.clone()),
+        )
+        .unwrap();
+        let state = core.state_with_auto_init(association());
+        assert_eq!(state.locations.len(), 1);
+        let id = state.locations[0].id.clone();
+        assert_eq!(core.config.default_location_initialized, true);
+
+        core.remove_location(&id).unwrap();
+        assert!(core.config.locations.is_empty());
+        assert_eq!(core.config.default_location_id, None);
+        assert!(core.config.default_location_initialized);
+        // Remove the folder from disk too, proving restart neither registers
+        // nor recreates the standard library after explicit removal.
+        fs::remove_dir_all(documents_root.join(DEFAULT_PROJECTS_DIR_NAME)).unwrap();
+
+        let mut reopened = LibraryCore::open_with_default_project_root(
+            app_root.clone(),
+            Some(documents_root.clone()),
+        )
+        .unwrap();
+        let again = reopened.state_with_auto_init(association());
+        assert!(again.locations.is_empty());
+        assert_eq!(again.default_location_id, None);
+        assert!(!documents_root.join(DEFAULT_PROJECTS_DIR_NAME).exists());
+        let raw: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(app_root.join(CONFIG_FILE_NAME)).unwrap())
+                .unwrap();
+        assert_eq!(raw["defaultLocationInitialized"], true);
+    }
+
+    #[test]
+    fn ensure_default_project_location_restores_once_and_is_idempotent() {
+        let (_base, app_root, documents_root) = default_root_fixture();
+        let library = ProjectLibrary::default();
+        library.initialize_with_default_root(Ok(app_root.clone()), Some(documents_root.clone()));
+        let ensured = library.ensure_default_location().unwrap();
+        assert_eq!(ensured.name, "Nect Projects");
+        assert_eq!(
+            PathBuf::from(&ensured.path),
+            canonical_existing(&documents_root.join(DEFAULT_PROJECTS_DIR_NAME)).unwrap()
+        );
+        let state = library.state_with(association()).unwrap();
+        assert_eq!(state.locations.len(), 1);
+        assert_eq!(
+            state.default_location_id.as_deref(),
+            Some(ensured.id.as_str())
+        );
+
+        let again = library.ensure_default_location().unwrap();
+        assert_eq!(again.id, ensured.id);
+        let state = library.state_with(association()).unwrap();
+        assert_eq!(state.locations.len(), 1);
+
+        // Removing the location and asking for it again reuses the folder and
+        // creates exactly one new registration.
+        library
+            .access(|core| core.remove_location(&ensured.id))
+            .unwrap();
+        let removed = library.state_with(association()).unwrap();
+        assert!(removed.locations.is_empty());
+        let restored = library.ensure_default_location().unwrap();
+        let state = library.state_with(association()).unwrap();
+        assert_eq!(state.locations.len(), 1);
+        assert_eq!(state.locations[0].name, "Nect Projects");
+        assert_eq!(restored.path, ensured.path);
+        assert_eq!(
+            state.default_location_id.as_deref(),
+            Some(restored.id.as_str())
+        );
+        let repeated = library.ensure_default_location().unwrap();
+        assert_eq!(repeated.id, restored.id);
+        assert_eq!(
+            library.state_with(association()).unwrap().locations.len(),
+            1
+        );
+    }
+
     #[test]
     fn project_library_state_wrapper_reports_uninitialized_and_corrupt_settings() {
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("appdata");
         let library = ProjectLibrary::default();
         assert!(library.record_recent(Path::new("x")).is_err());
-        library.initialize(Ok(root));
-        assert!(library.state_with(association()).is_ok());
+        library.initialize_with_default_root(Ok(root), None);
+        let state = library.state_with(association()).unwrap();
+        assert!(state.locations.is_empty());
+        assert_eq!(state.suggested_default_path, None);
 
         let corrupt_root = base.path().join("corrupt");
         fs::create_dir_all(&corrupt_root).unwrap();
         fs::write(corrupt_root.join(CONFIG_FILE_NAME), b"{not json").unwrap();
         let corrupt = ProjectLibrary::default();
-        corrupt.initialize(Ok(corrupt_root.clone()));
+        corrupt.initialize_with_default_root(Ok(corrupt_root.clone()), None);
         assert!(corrupt
             .state_with(association())
             .unwrap_err()
             .contains("unreadable"));
         fs::write(corrupt_root.join(CONFIG_FILE_NAME), b"{\"version\":99}").unwrap();
         let future = ProjectLibrary::default();
-        future.initialize(Ok(corrupt_root));
+        future.initialize_with_default_root(Ok(corrupt_root), None);
         assert!(future
             .state_with(association())
             .unwrap_err()
