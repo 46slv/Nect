@@ -18,7 +18,7 @@ If you arrived from only a GitHub repository link, read `START_HERE.md` first.
 
 Current scope is selected by the current user instruction plus `CURRENT_GOAL.md`.
 A broad mission may authorize bounded follow-on work, but product Candidates are not
-blanket implementation scope merely because they exist in Notion.
+blanket implementation scope merely because they exist in the historical archive.
 
 Read `ARCHITECTURE.md` when changing ownership or data flow. For model/codec work read
 `docs/model-v0.md` and the relevant schema. For quality decisions read `docs/quality.md`.
@@ -35,7 +35,7 @@ Protected boundaries:
 Build/test entrypoints are in README. Focus checks on the change; release/host validation
 is not mandatory for every small edit. Do not redesign the architecture for a local task.
 
-Notion owns product requirements/decisions. This repository owns implementation truth.
+The Git repository is the specification SSOT for Nect product specification, design decisions and implementation contracts (entry: `START_HERE.md` → `CURRENT_GOAL.md` → `desktop/docs/SPEC_INDEX.md`). Notion pages are a read-only historical archive from 2026-12-21 onward; do not depend on them for current behavior.
 
 ## Long Mission model
 

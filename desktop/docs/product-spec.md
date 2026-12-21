@@ -2,6 +2,9 @@
 
 更新日: 2026-10-16（UTC）
 
+> **歴史的スナップショット注記（2026-12-21）**
+> この文書は **2026-10-16 時点の歴史的スナップショット** であり、現行仕様の正本ではない。Nect の仕様・設計決定・実装契約の正本（Single Source of Truth: SSOT）は Git リポジトリ `46slv/Nect` である。現行の全体像は [SPEC_INDEX.md](SPEC_INDEX.md)、現在の作業は [CURRENT_GOAL.md](../../CURRENT_GOAL.md)、実装契約は `SPEC_INDEX.md` が示す各契約 doc（例: [workspace-drawers.md](workspace-drawers.md)、[project-manager.md](project-manager.md)、[portable-updater.md](portable-updater.md)、[canvas-tools.md](canvas-tools.md)）を正本とする。本文中の「未実装」「対象外」「次に実装」等は当時の状態であり、現行の実装状況を表さない。過去の記録として本文はそのまま保持する。Notion 側の過去ページは 2026-12-21 以降の参照専用アーカイブである。
+
 この文書は、承認済みの方向性、現在の実装、次に実装する内容をまとめた仕様の入口です。「実装済み」「検証済み」「次に実装」を区別します。個別の制限や検証証跡は末尾の資料を参照してください。
 
 ## 現在の適用範囲（2026-10-16）

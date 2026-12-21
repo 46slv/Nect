@@ -1,6 +1,12 @@
 # Nect architecture baseline v0.1
 
-Status: M0 engineering baseline. Notion owns product requirements/decisions; this file owns implementation boundaries. Future contracts below do not imply implemented capabilities. The accepted interaction extract is docs/product-direction.md; CURRENT_GOAL.md selects work.
+Status: implementation boundary contract. **The Git repository `46slv/Nect` is the specification SSOT** for Nect's product specification, design decisions and implementation contracts (2026-12-21 owner decision); Notion pages are a read-only historical archive from that date. Standard entry: **`START_HERE.md` → `CURRENT_GOAL.md` → `desktop/docs/SPEC_INDEX.md`**. Future contracts below do not imply implemented capabilities. CURRENT_GOAL.md selects work; `desktop/docs/SPEC_INDEX.md` indexes the active Desktop contracts.
+
+**Specification operating rules:** (1) large PRs (new product surface, distribution/update mechanism, new tool, other behavior change) update the matching `desktop/docs/` contract section and `CURRENT_GOAL.md` in the same PR (or an immediate follow-up) with requirement linkage stated; (2) audit-critical shapes, dimensions, tool sets, limits and prohibitions live as explicit contracts/tables in the owning document, not only in code comments — code/tests are evidence, the doc is the contract; (3) `desktop/docs/product-spec.md` is a frozen 2026-10-16 historical snapshot and must not be used as the current entry; use `desktop/docs/SPEC_INDEX.md` and active contracts.
+
+## Production vs legacy
+
+Production Nect is **`desktop/`** (Tauri 2 + WebView2, Vite frontend, DOM-free JS editing Session in `desktop/src/`, Rust filesystem bindings in `desktop/src-tauri/`). The C++/Qt core/desktop (`include/`, `src/`, `schemas/native-*.json`, `docs/model-v0.md`, `docs/first-usable.md` and the M0 baseline below) is **preserved legacy** with distinct formats and commands; it is not the Production Desktop implementation and does not define Desktop behavior unless a current Desktop contract adopts it explicitly.
 
 ## Owners
 
