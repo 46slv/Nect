@@ -196,9 +196,10 @@ test('browser runner preserves all 55 original scripts, arguments, order, and CS
     'tests/artwork-gradient-move.e2e.js',
     'tests/gradient-handles.e2e.js',
     'tests/portable-updater.e2e.js',
+    'tests/illustrator-shortcuts.e2e.js',
   ]);
-  assert.equal(browserTestFiles.length, 155);
-  assert.equal(new Set(browserTestFiles).size, 155);
+  assert.equal(browserTestFiles.length, 156);
+  assert.equal(new Set(browserTestFiles).size, 156);
   assert.ok(Object.isFrozen(browserTestFiles));
   const workflow = await readFile(
     new URL('../../.github/workflows/verify-windows.yml', import.meta.url),

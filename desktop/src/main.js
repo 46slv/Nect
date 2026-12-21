@@ -61,6 +61,16 @@ import {
   descendantLayerIds,
   isNestedFolder,
 } from './layer-folders.js';
+import {
+  toolShortcutTarget,
+  commandShortcutForEvent,
+  planLockSelection,
+  planUnlockAll,
+  planHideSelection,
+  planShowAll,
+  planGroupSelection,
+  planUngroupSelection,
+} from './illustrator-shortcuts.js';
 import { hasDotControls } from './dither-controls.js';
 import { repeaterControls } from './repeater.js';
 import { angleDialPointer, advanceAngleDial } from './repeater-angle-dial.js';
@@ -2351,7 +2361,14 @@ function scheduleRender() {
       if (!pointerActive && !numericInputDrafts.has(document.activeElement)) render();
     }, 0);
 }
-function commandChange(type, payload, text, deferRender = false, envelope = session.state) {
+function commandChange(
+  type,
+  payload,
+  text,
+  deferRender = false,
+  envelope = session.state,
+  afterChange = null,
+) {
   if (
     type === 'set-text-settings' &&
     (variableNode(payload.nodeId) ||
@@ -2417,6 +2434,7 @@ function commandChange(type, payload, text, deferRender = false, envelope = sess
       ].includes(type)
     )
       rememberViewNeutralHistory(beforeEntry, history.entryToken);
+    if (result.changed && afterChange) afterChange(result);
     if (pointUI && history.doc !== beforeDocument && history.past.at(-1) !== oldPast) {
       selectionHistory.set(history.past.at(-1), pointUI);
       selectionHistory.set(history.doc, selectionSnapshot(true));
@@ -2428,6 +2446,107 @@ function commandChange(type, payload, text, deferRender = false, envelope = sess
   if (deferRender) scheduleRender();
   else render();
   return result;
+}
+function clearLayerCommandSelection() {
+  artworkTarget = null;
+  artworkSelection = new Set();
+  selectedLayerFolders.clear();
+  selected = null;
+  selection = new Set();
+  characterEdit = null;
+  selectedGuide = null;
+  pointSelection = { nodeId: null, ids: new Set() };
+  pointFocus = null;
+  pointHover = null;
+}
+function layerCommandSelection() {
+  return {
+    artworkSelection: [...artworkSelection],
+    selectedLayerFolders: [...selectedLayerFolders],
+    fallbackLayerId: current().id,
+  };
+}
+function runShortcutCommand(shortcut) {
+  if (shortcut === 'fit-artboard') {
+    if (!navigationBusy()) fitArtboard();
+    return;
+  }
+  const layerSelection = layerCommandSelection();
+  if (shortcut === 'lock-selection') {
+    const plan = planLockSelection(history.doc, layerSelection);
+    if (!plan.layerIds.length) {
+      notify(plan.status);
+      return;
+    }
+    commandChange(
+      'set-layers-state',
+      { layerIds: plan.layerIds, key: 'locked', value: true },
+      plan.status,
+      false,
+      session.state,
+      clearLayerCommandSelection,
+    );
+    return;
+  }
+  if (shortcut === 'unlock-all') {
+    const plan = planUnlockAll(history.doc);
+    if (!plan.layerIds.length) {
+      notify(plan.status);
+      return;
+    }
+    commandChange(
+      'set-layers-state',
+      { layerIds: plan.layerIds, key: 'locked', value: false },
+      plan.status,
+    );
+    return;
+  }
+  if (shortcut === 'hide-selection') {
+    const plan = planHideSelection(history.doc, layerSelection);
+    if (!plan.layerIds.length) {
+      notify(plan.status);
+      return;
+    }
+    commandChange(
+      'set-layers-state',
+      { layerIds: plan.layerIds, key: 'visible', value: false },
+      plan.status,
+      false,
+      session.state,
+      clearLayerCommandSelection,
+    );
+    return;
+  }
+  if (shortcut === 'show-all') {
+    const plan = planShowAll(history.doc);
+    if (!plan.layerIds.length) {
+      notify(plan.status);
+      return;
+    }
+    commandChange(
+      'set-layers-state',
+      { layerIds: plan.layerIds, key: 'visible', value: true },
+      plan.status,
+    );
+    return;
+  }
+  if (shortcut === 'group-selection') {
+    const plan = planGroupSelection(history.doc, layerSelection);
+    if (!plan.supported) {
+      notify(plan.reason, true);
+      return;
+    }
+    commandChange('create-layer-folder', plan.payload, plan.status);
+    return;
+  }
+  if (shortcut === 'ungroup-selection') {
+    const plan = planUngroupSelection(history.doc, layerSelection);
+    if (!plan.supported) {
+      notify(plan.reason, true);
+      return;
+    }
+    commandChange('dissolve-layer-folder', plan.payload, plan.status);
+  }
 }
 function settleNumericControl(input, result) {
   if (!input.matches('input[type="number"], input[data-numeric-expression]')) return;
@@ -7193,7 +7312,7 @@ function layerPanelRows(doc) {
         return `<button class="mini" data-folder-order="${esc(folder.id)}" data-folder-direction="${direction}" aria-label="Move Folder ${esc(folder.name)} ${direction}" title="${esc(state.reasons[direction] || `Move Folder ${direction}`)}" ${state.busy || !state[direction] ? 'disabled' : ''}>${direction === 'forward' ? '↑' : '↓'}</button>`;
       })
       .join('');
-    return `<div class="layer-folder ${selectedLayerFolders.has(folder.id) ? 'selected' : ''}" data-layer-folder="${esc(folder.id)}" data-folder-depth="${depth}" style="margin-left:${depth * 12}px"><button class="layer-folder-toggle" data-folder-toggle="${esc(folder.id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} Folder: ${esc(folder.name)}">${expanded ? '▾' : '▸'}</button><button class="mini" data-folder-select="${esc(folder.id)}" aria-label="Select Folder: ${esc(folder.name)}" aria-pressed="${selectedLayerFolders.has(folder.id)}" title="Select Folder; Shift-click to add/remove">${selectedLayerFolders.has(folder.id) ? 'Selected' : 'Select'}</button>${nameEdit?.folderId === folder.id ? nameInput('folder', folder.id) : `<button class="layer-folder-name" data-folder-name="${esc(folder.id)}" title="Double-click or F2 to rename">${esc(folder.name)}</button>`}${orderButtons}<button class="mini" data-folder-add="${esc(folder.id)}" aria-label="Move selected Layers to ${esc(folder.name)}" title="${esc(state.reasons.add || 'Move selected Layers here')}" ${state.busy || !state.add ? 'disabled' : ''}>Move here</button><button class="mini" data-folder-out="${esc(folder.id)}" aria-label="Move selected Layers out of ${esc(folder.name)}" title="${esc(state.reasons.out || 'Move selected Layers out')}" ${state.busy || !state.out ? 'disabled' : ''}>Move out</button><button class="mini" data-folder-dissolve="${esc(folder.id)}" aria-label="Ungroup ${esc(folder.name)}" title="${esc(state.reasons.dissolve || 'Ungroup Folder')}" ${state.busy || !state.dissolve ? 'disabled' : ''}>Ungroup</button></div>`;
+    return `<div class="layer-folder ${selectedLayerFolders.has(folder.id) ? 'selected' : ''}" data-layer-folder="${esc(folder.id)}" data-folder-depth="${depth}" style="margin-left:${depth * 12}px"><button class="layer-folder-toggle" data-folder-toggle="${esc(folder.id)}" aria-expanded="${expanded}" aria-label="${expanded ? 'Collapse' : 'Expand'} Folder: ${esc(folder.name)}">${expanded ? '▾' : '▸'}</button><button class="mini" data-folder-select="${esc(folder.id)}" aria-label="Select Folder: ${esc(folder.name)}" aria-pressed="${selectedLayerFolders.has(folder.id)}" title="Select Folder; Shift-click to add/remove">${selectedLayerFolders.has(folder.id) ? 'Selected' : 'Select'}</button>${nameEdit?.folderId === folder.id ? nameInput('folder', folder.id) : `<button class="layer-folder-name" data-folder-name="${esc(folder.id)}" title="Double-click or F2 to rename">${esc(folder.name)}</button>`}${orderButtons}<div class="layer-folder-move-actions"><button class="mini" data-folder-add="${esc(folder.id)}" aria-label="Move selected Layers to ${esc(folder.name)}" title="${esc(state.reasons.add || 'Move selected Layers here')}" ${state.busy || !state.add ? 'disabled' : ''}>Move here</button><button class="mini" data-folder-out="${esc(folder.id)}" aria-label="Move selected Layers out of ${esc(folder.name)}" title="${esc(state.reasons.out || 'Move selected Layers out')}" ${state.busy || !state.out ? 'disabled' : ''}>Move out</button><button class="mini" data-folder-dissolve="${esc(folder.id)}" aria-label="Ungroup ${esc(folder.name)}" title="${esc(state.reasons.dissolve || 'Ungroup Folder')}" ${state.busy || !state.dissolve ? 'disabled' : ''}>Ungroup</button></div></div>`;
   };
   const rows = [];
   const append = (parentId, depth) => {
@@ -7380,22 +7499,23 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
       : ''
   }<button data-action="add-composition">Add composition</button><button data-action="asset-library">${workspaceIcon('assets')}<span>Assets</span></button><button data-action="add-svg-part" title="Add vector SVG to the current Composition">Add SVG node</button><button data-action="import-svg" title="Replace the active Composition with imported SVG; other Compositions and shared assets are kept">Import SVG document</button><button data-action="import-image">Import image</button><button data-action="save" title="Ctrl+S">Save</button><button data-action="save-as" title="Ctrl+Shift+S">Save As…</button><span data-document-status class="muted"></span>${desktop ? '<button data-recovery-status data-recovery-retry></button><button data-recovery-open>Recovery copies</button><details class="recovery-failures" data-recovery-failures hidden><summary>Recovery failed</summary><div class="command-menu-items"><select data-recovery-failed-target aria-label="Failed recovery document"></select><button data-recovery-retry-target>Retry document</button></div></details>' : ''}<button data-action="export">Export SVG</button><select id="svg-export-sizing" data-svg-export-sizing aria-label="SVG output sizing"><option value="fixed" ${svgExportSizing === 'fixed' ? 'selected' : ''}>Fixed</option><option value="responsive" ${svgExportSizing === 'responsive' ? 'selected' : ''}>Responsive</option></select><select id="svg-export-unit" data-svg-export-unit aria-label="SVG export units" title="SVG width and height units" ${svgExportSizing === 'fixed' ? '' : 'hidden'}>${ARTBOARD_UNITS.map((unit) => `<option value="${unit}" ${unit === svgExportUnit ? 'selected' : ''}>${unit}</option>`).join('')}</select><select id="svg-export-precision" data-svg-export-precision aria-label="SVG geometry precision" title="Round geometry numbers in the SVG copy; Default keeps the current output"><option value="default" ${svgExportPrecision === 'default' ? 'selected' : ''}>Default</option>${SVG_EXPORT_PRECISIONS.map((digits) => `<option value="${digits}" ${String(digits) === svgExportPrecision ? 'selected' : ''}>${digits} decimals</option>`).join('')}</select><select id="png-export-mode" aria-label="PNG size mode" title="Choose scale or physical PPI"><option value="scale" ${pngExportMode === 'scale' ? 'selected' : ''}>Scale</option><option value="ppi" ${pngExportMode === 'ppi' ? 'selected' : ''}>Physical × PPI</option></select><select id="png-scale" aria-label="PNG export scale" ${pngExportMode === 'scale' ? '' : 'hidden'}>${[0.5, 1, 2, 4].map((v) => `<option value="${v}" ${v === pngScale ? 'selected' : ''}>${v}×</option>`).join('')}</select><label ${pngExportMode === 'ppi' ? '' : 'hidden'}>PPI<input id="png-ppi" type="number" step="any" value="${Number.isFinite(pngPpi) ? pngPpi : ''}" aria-label="PNG resolution (PPI)"></label><output data-png-dimensions data-valid="${!!pngPreview.size}" aria-label="PNG output dimensions" aria-live="polite">${esc(pngPreview.label)}</output><button data-action="export-png" ${pngPreview.size ? '' : 'disabled'} title="Transparent artboard · ${esc(pngPreview.label)}">Export PNG</button><span class="divider"></span><button data-action="undo" ${history.past.length || penDraft ? '' : 'disabled'} title="Ctrl+Z">${workspaceIcon('undo')}<span>Undo</span></button><button data-action="redo" ${history.future.length && !penDraft ? '' : 'disabled'} title="Ctrl+Shift+Z">${workspaceIcon('redo')}<span>Redo</span></button><span class="spacer"></span><span class="muted" data-document-title>${esc(doc.name)}</span><button data-action="help">?</button></header><div class="workspace"><nav class="tools" aria-label="Tools">${[
     ['direct', 'Direct selection (A)'],
-    ['select', 'Select / move'],
-    ['pen', 'Pen / Curve'],
-    ['Circle', 'Add Circle'],
-    ['Rectangle', 'Add Rectangle'],
-    ['Polygon', 'Add Polygon'],
-    ['Star', 'Add Star'],
-    ['Text', 'Horizontal Text'],
+    ['select', 'Select / move', 'Select / move (V)'],
+    ['pen', 'Pen / Curve', 'Pen / Curve (P)'],
+    ['Circle', 'Add Circle', 'Add Circle (C)'],
+    ['Rectangle', 'Add Rectangle', 'Add Rectangle (M / R)'],
+    ['Ellipse', 'Add Ellipse', 'Add Ellipse (L)'],
+    ['Polygon', 'Add Polygon', 'Add Polygon'],
+    ['Star', 'Add Star', 'Add Star'],
+    ['Text', 'Horizontal Text', 'Horizontal Text (T)'],
     ['eyedropper', 'Eyedropper (I)'],
   ]
     .map(
-      ([id, label]) =>
-        `<button data-tool="${id}" title="${label}" aria-label="${label}" aria-pressed="${tool === id}" class="${tool === id ? 'active' : ''}">${workspaceIcon(id)}</button>`,
+      ([id, label, title = label]) =>
+        `<button data-tool="${id}" title="${title}" aria-label="${label}" aria-pressed="${tool === id}" class="${tool === id ? 'active' : ''}">${workspaceIcon(id)}</button>`,
     )
     .join(
       '',
-    )}</nav><main class="middle"><div class="canvas-wrap"><div class="canvas-toolbar" role="toolbar" aria-label="Artboard view"><div class="canvas-toolbar-group" role="group" aria-label="Zoom"><button data-action="zoom-out" aria-label="Artboard zoom out" title="Zoom out (−)">−</button><output data-zoom="canvas" aria-label="Artboard zoom"></output><button data-action="zoom-in" aria-label="Artboard zoom in" title="Zoom in (+)">+</button><button data-action="fit" title="Fit artboard (Shift+1)">Fit artboard</button><button data-action="actual-size" title="Actual size: one document unit per CSS pixel (Ctrl/Cmd+1)">100%</button></div><div class="canvas-toolbar-group" role="group" aria-label="Editing aids"><button data-action="snap" class="${aids.snap ? 'active' : ''}" aria-pressed="${aids.snap}" title="Snap to enabled guides, artwork, artboard, grid and 45° directions; hold Alt to bypass">Snap</button><button data-action="align-panel" aria-pressed="${workspacePanels.active.right === 'align'}" title="Show alignment panel">Align</button></div><div class="canvas-toolbar-group" role="group" aria-label="Grid and guides"><button data-action="grid-panel" aria-expanded="${gridOpen}">Grid</button><button data-action="layout-panel" aria-expanded="${layoutOpen}">Layout Grid</button><button data-action="guides-panel" aria-expanded="${guidesOpen}">Guides</button></div><span data-artboard-size aria-label="Artboard size">${formatDocumentLength(doc.width, artboardUnit)} &#215; ${formatDocumentLength(doc.height, artboardUnit)} ${artboardUnit}</span>${penDraft ? '<button data-pen-finish>Finish path</button><button data-pen-cancel>Cancel path</button>' : ''}</div>${gridPanel()}${layoutOpen ? `<section class="guides-panel" aria-label="Layout Grid">${layoutPanel()}</section>` : ''}${guidesPanel()}<div class="canvas-stage${tool === 'eyedropper' ? ' eyedropper-active' : ''}" tabindex="0" aria-label="Artboard viewport" aria-describedby="canvas-navigation-hint" title="Wheel: pan · Alt or Ctrl/Cmd+wheel: zoom · Space or middle drag: pan; Select blank drag: bounds overlap; Shift adds"><svg class="artboard" viewBox="0 0 ${doc.width} ${doc.height}" aria-label="Artwork canvas">${gridOverlay()}${results
+    )}</nav><main class="middle"><div class="canvas-wrap"><div class="canvas-toolbar" role="toolbar" aria-label="Artboard view"><div class="canvas-toolbar-group" role="group" aria-label="Zoom"><button data-action="zoom-out" aria-label="Artboard zoom out" title="Zoom out (−)">−</button><output data-zoom="canvas" aria-label="Artboard zoom"></output><button data-action="zoom-in" aria-label="Artboard zoom in" title="Zoom in (+)">+</button><button data-action="fit" title="Fit artboard (Ctrl/Cmd+0 or Shift+1)">Fit artboard</button><button data-action="actual-size" title="Actual size: one document unit per CSS pixel (Ctrl/Cmd+1)">100%</button></div><div class="canvas-toolbar-group" role="group" aria-label="Editing aids"><button data-action="snap" class="${aids.snap ? 'active' : ''}" aria-pressed="${aids.snap}" title="Snap to enabled guides, artwork, artboard, grid and 45° directions; hold Alt to bypass">Snap</button><button data-action="align-panel" aria-pressed="${workspacePanels.active.right === 'align'}" title="Show alignment panel">Align</button></div><div class="canvas-toolbar-group" role="group" aria-label="Grid and guides"><button data-action="grid-panel" aria-expanded="${gridOpen}">Grid</button><button data-action="layout-panel" aria-expanded="${layoutOpen}">Layout Grid</button><button data-action="guides-panel" aria-expanded="${guidesOpen}">Guides</button></div><span data-artboard-size aria-label="Artboard size">${formatDocumentLength(doc.width, artboardUnit)} &#215; ${formatDocumentLength(doc.height, artboardUnit)} ${artboardUnit}</span>${penDraft ? '<button data-pen-finish>Finish path</button><button data-pen-cancel>Cancel path</button>' : ''}</div>${gridPanel()}${layoutOpen ? `<section class="guides-panel" aria-label="Layout Grid">${layoutPanel()}</section>` : ''}${guidesPanel()}<div class="canvas-stage${tool === 'eyedropper' ? ' eyedropper-active' : ''}" tabindex="0" aria-label="Artboard viewport" aria-describedby="canvas-navigation-hint" title="Wheel: pan · Alt or Ctrl/Cmd+wheel: zoom · Space or middle drag: pan; Select blank drag: bounds overlap; Shift adds"><svg class="artboard" viewBox="0 0 ${doc.width} ${doc.height}" aria-label="Artwork canvas">${gridOverlay()}${results
     .filter(([x, r]) => layerShown(x) && r.path)
     .map(([x, r]) => layerShape(x, r.path))
     .join(
@@ -13178,7 +13298,7 @@ app.addEventListener('click', async (e) => {
         case 'help': {
           let dialog = document.createElement('dialog');
           dialog.innerHTML =
-            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><button>Close</button>';
+            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit; Ctrl/Cmd+0 fits the artboard. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><p>Tools: A Direct selection, V Select, P Pen, C Circle, M or R Rectangle, L Ellipse, T Text, I Eyedropper. Ctrl/Cmd+2 locks the selected artwork or Layers; Ctrl/Cmd+Alt+2 unlocks all Layers. Ctrl/Cmd+3 hides the selection; Ctrl/Cmd+Alt+3 shows all Layers. Ctrl/Cmd+G groups selected Layers into a Folder; Ctrl/Cmd+Shift+G ungroups the selected Folder or its member Layers. These shortcuts pause while typing, composing text, or while a dialog, Project Manager or Pen draft is active; each action is one Undo.</p><button>Close</button>';
           dialog.querySelector('button').onclick = () => closeEditorDialog(dialog);
           showEditorDialog(dialog);
           break;
@@ -19945,6 +20065,7 @@ document.addEventListener('keydown', (e) => {
   if (
     editingControl(e.target) ||
     e.target.closest('dialog') ||
+    document.querySelector('dialog[open]') ||
     e.isComposing ||
     e.keyCode === 229 ||
     composing ||
@@ -19968,22 +20089,21 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       document.querySelector('[data-action="open"]')?.click();
     }
+    if (!penDraft && !drag && !wiring) {
+      const shortcut = commandShortcutForEvent(e);
+      if (shortcut) {
+        e.preventDefault();
+        runShortcutCommand(shortcut);
+      }
+    }
     return;
   }
   if (projectManagerActive) return;
   if (e.altKey) return;
   const toolKey = e.key.toLowerCase();
-  if (toolKey === 'i' && penDraft) return;
-  const keys = {
-    a: 'direct',
-    v: 'select',
-    p: 'pen',
-    i: 'eyedropper',
-    c: 'Circle',
-    r: 'Rectangle',
-    t: 'Text',
-  };
-  if (keys[toolKey]) document.querySelector(`[data-tool="${keys[toolKey]}"]`)?.click();
+  if (penDraft && ['i', 'm', 'l'].includes(toolKey)) return;
+  const target = toolShortcutTarget(toolKey);
+  if (target) document.querySelector(`[data-tool="${target}"]`)?.click();
 });
 app.addEventListener('keydown', (e) => {
   if (e.target.matches('.splitter') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {

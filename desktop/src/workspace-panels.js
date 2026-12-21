@@ -218,7 +218,19 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     doc?.[method]('compositionstart', onCompositionStart, true);
     doc?.[method]('compositionend', onCompositionEnd, true);
     doc?.[method]('click', onGuardedClick, true);
+    doc?.[method]('focusin', onToolFocus, true);
     view?.[method]('blur', onWindowBlur);
+  }
+  function onToolFocus(event) {
+    if (!root?.isConnected) return;
+    const tools = event.target?.closest?.('.tools');
+    if (!tools || !tools.classList.contains('workspace-tools-shelf')) return;
+    const target = event.target.closest('button');
+    if (!target || !tools.contains(target)) return;
+    const bounds = tools.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (rect.left < bounds.left) tools.scrollLeft += rect.left - bounds.left;
+    else if (rect.right > bounds.right) tools.scrollLeft += rect.right - bounds.right;
   }
   function syncToolsPlacement(wrap) {
     if (!toolsShelf) return;

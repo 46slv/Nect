@@ -9,6 +9,7 @@ test('workspace symbols are unique, font-independent, decorative SVGs', () => {
     'pen',
     'Circle',
     'Rectangle',
+    'Ellipse',
     'Polygon',
     'Star',
     'Text',
