@@ -3703,11 +3703,17 @@ const inspectorMarkupModule = createInspectorMarkup(
       selectedNodePreset: () => selectedNodePreset,
     },
     {
+      pointScopeSerial: (value) => {
+        pointScopeSerial = value;
+      },
       pointDeltaDraft: (value) => {
         pointDeltaDraft = value;
       },
       sourcePicker: (value) => {
         sourcePicker = value;
+      },
+      nodeGroupView: (value) => {
+        nodeGroupView = value;
       },
     },
     {
@@ -3715,6 +3721,7 @@ const inspectorMarkupModule = createInspectorMarkup(
       current,
       nodeDisplayName,
       nodeTypeLabel,
+      desktop,
       privateFontChoice,
       selectedPointIds,
       tangentCircleControls,

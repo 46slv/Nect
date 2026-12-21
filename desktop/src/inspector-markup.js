@@ -20,7 +20,6 @@ import {
   characterOccurrences,
   inverseCharacterDelta,
 } from './core.js';
-import { desktop } from './storage.js';
 import { wrapExtent } from './text-wrap.js';
 import {
   fontChoiceControls,
@@ -45,6 +44,7 @@ export function createInspectorMarkup(ctx) {
     current,
     nodeDisplayName,
     nodeTypeLabel,
+    desktop,
     privateFontChoice,
     selectedPointIds,
     tangentCircleControls,
