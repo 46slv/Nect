@@ -10968,6 +10968,7 @@ function ensureProjectManager() {
     storage: projectStorage(),
     library: {
       getState: () => projectLibrary.getState(),
+      ensureDefaultLocation: () => projectLibrary.ensureDefaultLocation(),
       pickAndAddLocation: () => projectLibrary.pickAndAddLocation(),
       setDefaultLocation: (id) => projectLibrary.setDefaultLocation(id),
       renameLocation: (id, name) => projectLibrary.renameLocation(id, name),

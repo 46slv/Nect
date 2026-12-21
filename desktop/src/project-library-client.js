@@ -8,6 +8,7 @@ export const projectLibraryDesktop = storage.desktop === true;
 
 export const projectLibrary = Object.freeze({
   getState: () => storage.getProjectLibraryState(),
+  ensureDefaultLocation: () => storage.ensureDefaultProjectLocation(),
   pickAndAddLocation: () => storage.pickAndAddProjectLocation(),
   setDefaultLocation: (id) => storage.setDefaultProjectLocation(id),
   renameLocation: (id, name) => storage.renameProjectLocation(id, name),

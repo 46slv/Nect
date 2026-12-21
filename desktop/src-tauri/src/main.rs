@@ -309,6 +309,7 @@ fn run(
             read_recovery,
             acknowledge_recovery,
             project_library::get_project_library_state,
+            project_library::ensure_default_project_location,
             project_library::pick_and_add_project_location,
             project_library::set_default_project_location,
             project_library::rename_project_location,
@@ -356,8 +357,16 @@ fn run(
             } else {
                 app.path().app_local_data_dir().map_err(|e| e.to_string())
             };
+            // The standard project library lives under the OS Documents folder
+            // (Windows FOLDERID_Documents). Isolated acceptance runs redirect
+            // it inside their disposable root and never touch user Documents.
+            let default_projects_root = if window_storage.0.is_some() {
+                window_storage.data_root()
+            } else {
+                app.path().document_dir().ok()
+            };
             let library = app.state::<ProjectLibrary>();
-            library.initialize(library_root);
+            library.initialize_with_default_root(library_root, default_projects_root);
             if let Some(path) = &startup_open {
                 let _ = library.offer_external_path(path);
             }

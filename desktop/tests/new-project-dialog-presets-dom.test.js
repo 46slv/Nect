@@ -253,4 +253,24 @@ test('Save location appears only for desktop libraries and Add folder selects th
   const emptyResult = await empty.promise;
   assert.equal(emptyResult.locationId, null);
   assert.equal(emptyResult.subpath, '');
+
+  // The registered default library (standard Documents library on first run)
+  // is preselected so creating a project saves without another choice.
+  const preset = openDialog(win, {
+    desktop: true,
+    locations: [
+      { id: 'loc-docs', name: 'Nect Projects', kind: 'local' },
+      { id: 'loc-b', name: 'Drive', kind: 'google_drive' },
+    ],
+    defaultLocationId: 'loc-docs',
+    storage: memoryStorage(),
+  });
+  const presetSelect = preset.dialog.querySelector('[name="locationId"]');
+  assert.equal(presetSelect.value, 'loc-docs');
+  assert.match(preset.dialog.querySelector('[data-selected-subpath]').textContent, /Nect Projects/);
+  setInput(win, preset.dialog.querySelector('[name="projectName"]'), 'First Project');
+  preset.dialog.querySelector('button[type="submit"]').click();
+  const presetResult = await preset.promise;
+  assert.equal(presetResult.locationId, 'loc-docs');
+  assert.equal(presetResult.name, 'First Project');
 });

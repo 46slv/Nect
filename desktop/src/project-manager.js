@@ -123,6 +123,10 @@ function normalizeState(value) {
           : '',
       matchesCurrentExe: value?.fileAssociation?.matchesCurrentExe === true,
     },
+    suggestedDefaultPath:
+      typeof value?.suggestedDefaultPath === 'string' && value.suggestedDefaultPath
+        ? value.suggestedDefaultPath
+        : null,
   };
 }
 
@@ -415,8 +419,10 @@ export function createProjectManager({
       return;
     }
     if (!state.locations.length) {
-      contentEl.innerHTML =
-        '<section class="pm-empty" aria-label="Project library"><button type="button" class="pm-choose-folder" data-pm-choose-folder>Choose Project Folder…</button></section>';
+      const defaultPath = state.suggestedDefaultPath
+        ? `<p class="pm-empty-hint" data-pm-default-path>${esc(state.suggestedDefaultPath)}</p>`
+        : '';
+      contentEl.innerHTML = `<section class="pm-empty" aria-label="Project library"><div class="pm-empty-actions"><button type="button" class="pm-choose-folder" data-pm-choose-folder>Choose Project Folder…</button><button type="button" class="pm-use-default-folder" data-pm-use-default-folder>Use Default Folder</button></div>${defaultPath}</section>`;
       return;
     }
     if (!listingLoaded) {
@@ -599,6 +605,32 @@ export function createProjectManager({
         selectedPath = null;
         listingLoaded = false;
         renderSidebar();
+        renderContent();
+        await loadListing();
+      }
+    } catch (error) {
+      setStatus(errorMessage(error), true);
+    }
+  }
+
+  async function useDefaultLocation() {
+    if (typeof library.ensureDefaultLocation !== 'function') return;
+    clearStatus();
+    try {
+      const ensured = await library.ensureDefaultLocation();
+      await refresh();
+      const targetId = ensured?.id;
+      if (
+        targetId &&
+        targetId !== selectedLocationId &&
+        state.locations.some((location) => location.id === targetId)
+      ) {
+        selectedLocationId = targetId;
+        subpath = '';
+        selectedPath = null;
+        listingLoaded = false;
+        renderSidebar();
+        renderToolbar();
         renderContent();
         await loadListing();
       }
@@ -914,6 +946,10 @@ export function createProjectManager({
     }
     if (direct('[data-pm-choose-folder]')) {
       void addLocation();
+      return;
+    }
+    if (direct('[data-pm-use-default-folder]')) {
+      void useDefaultLocation();
       return;
     }
     if (direct('[data-pm-open-file]')) {
