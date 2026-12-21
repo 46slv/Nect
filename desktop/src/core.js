@@ -8091,6 +8091,7 @@ export class CommandSession {
     if (
       [
         'set-layer-state',
+        'set-layers-state',
         'clear-layer-solo',
         'set-document-settings',
         'set-guide-setting',
@@ -8115,6 +8116,29 @@ export class CommandSession {
         if (layer.locked && payload.key === 'guide') throw Error('Composition is locked');
         layer[payload.key] = payload.value;
         if (payload.key === 'solo') candidate.schemaVersion = Math.max(candidate.schemaVersion, 33);
+      } else if (type === 'set-layers-state') {
+        if (
+          !Array.isArray(payload.layerIds) ||
+          !payload.layerIds.length ||
+          payload.layerIds.some((id) => typeof id !== 'string') ||
+          new Set(payload.layerIds).size !== payload.layerIds.length
+        )
+          throw Error('Select distinct Layers');
+        if (
+          !['visible', 'locked', 'guide', 'solo'].includes(payload.key) ||
+          typeof payload.value !== 'boolean'
+        )
+          throw Error('Invalid layer state');
+        const layers = payload.layerIds.map((id) => {
+          const layer = candidate.layers.find((item) => item.id === id);
+          if (!layer) throw Error('Missing composition');
+          return layer;
+        });
+        if (payload.key === 'guide' && layers.some((layer) => layer.locked))
+          throw Error('Composition is locked');
+        for (const layer of layers) layer[payload.key] = payload.value;
+        if (payload.key === 'solo') candidate.schemaVersion = Math.max(candidate.schemaVersion, 33);
+        result = { layerIds: payload.layerIds };
       } else if (type === 'set-document-settings') {
         if (!['width', 'height'].includes(payload.key)) throw Error('Invalid document setting');
         candidate[payload.key] = payload.value;

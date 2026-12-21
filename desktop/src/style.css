@@ -767,18 +767,26 @@ header {
 }
 .layer-folder {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
   min-width: 0;
   padding: 3px 4px;
 }
-.layer-folder-name {
-  flex: 1;
-  min-width: 0;
+.layer-folder-name,
+.layer-folder > .inline-name {
+  flex: 1 1 64px;
+  min-width: 48px;
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.layer-folder-move-actions {
+  flex: 1 0 100%;
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
 }
 .layer-folder-toggle {
   flex: 0 0 auto;

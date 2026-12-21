@@ -191,7 +191,8 @@ try {
       decorative: button.querySelector('svg')?.getAttribute('aria-hidden'),
     })),
   );
-  assert.equal(railIcons.length, 15);
+  assert.equal(railIcons.length, 16);
+  assert.ok(railIcons.some((icon) => icon.label === 'Add Ellipse'));
   assert.ok(railIcons.some((icon) => icon.label === 'Eyedropper (I)'));
   assert.ok(railIcons.every((icon) => icon.label && icon.title && icon.decorative === 'true'));
   assert.ok(railIcons.every((icon) => ['true', 'false'].includes(icon.pressed)));
