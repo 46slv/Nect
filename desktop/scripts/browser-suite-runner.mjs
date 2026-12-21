@@ -160,6 +160,7 @@ export const browserTestFiles = Object.freeze([
   'tests/portable-updater.e2e.js',
   'tests/illustrator-shortcuts.e2e.js',
   'tests/stroke-arrowheads.e2e.js',
+  'tests/rectangle-live-corners.e2e.js',
 ]);
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };

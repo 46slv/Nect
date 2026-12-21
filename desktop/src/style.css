@@ -1927,6 +1927,76 @@ input[data-scrub-step].scrubbing {
   fill: #697683;
 }
 
+.corner-handle {
+  color: #0b6e8f;
+  cursor: grab;
+}
+.corner-handle:active {
+  cursor: grabbing;
+}
+.corner-handle.readonly {
+  color: #697683;
+  cursor: not-allowed;
+}
+.corner-handle-hit {
+  fill: transparent;
+  pointer-events: all;
+}
+.corner-handle-ring {
+  fill: #ffffff;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  pointer-events: all;
+}
+.corner-handle-glyph {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.corner-handle:hover .corner-handle-ring {
+  stroke: #17323f;
+  stroke-width: 2.25;
+}
+.corner-handle.readonly .corner-handle-ring {
+  fill: #f4f7f9;
+  stroke-dasharray: 2 2;
+}
+.corner-handle-label {
+  font:
+    11px system-ui,
+    sans-serif;
+  fill: #17323f;
+  stroke: #ffffff;
+  stroke-width: 3;
+  paint-order: stroke;
+  pointer-events: none;
+}
+.corner-handle.readonly .corner-handle-label {
+  fill: #697683;
+}
+.corner-status rect {
+  fill: #ffffff;
+  fill-opacity: 0.96;
+  stroke: #697683;
+  stroke-width: 1;
+}
+.corner-status text {
+  font:
+    11px system-ui,
+    sans-serif;
+  fill: #3b4a57;
+  stroke: none;
+}
+.corner-status.editable rect {
+  stroke: #0b6e8f;
+}
+.corner-status.readonly text {
+  fill: #5b6770;
+}
+
 .character-typography {
   border-top: 1px solid var(--border, #444);
   padding-top: 8px;

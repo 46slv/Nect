@@ -24,6 +24,12 @@ test('Rectangle resolves through its trusted binding and retains the existing in
   assert.ok(Object.isFrozen(registered.declaration));
   assert.equal(resolved.declaration.bypassInput, undefined);
   assert.deepEqual(Object.keys(n.params), ['center', 'size']);
+  assert.deepEqual(
+    rectangleDeclaration.parameters.find((parameter) => parameter.id === 'cornerRadius'),
+    { id: 'cornerRadius', type: 'Scalar', default: 0 },
+    'cornerRadius is declared as an optional default-zero Scalar',
+  );
+  assert.equal(Object.hasOwn(n.params, 'cornerRadius'), false);
   assert.deepEqual(n.params.size, {
     type: 'Vector2',
     value: [180, 220],

@@ -7,6 +7,7 @@ export const rectangleDeclaration = {
   parameters: [
     { id: 'center', type: 'Vector2', default: [460, 250] },
     { id: 'size', type: 'Vector2', default: [180, 220] },
+    { id: 'cornerRadius', type: 'Scalar', default: 0 },
   ],
   outputs: [{ id: 'default', label: '', type: 'Path', legacyDefault: true }],
   catalog: {

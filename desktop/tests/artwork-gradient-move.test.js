@@ -655,7 +655,7 @@ test('Quick Properties exposes Geometry, Gradient and Stroke with editable gradi
     );
     assert.deepEqual(
       quick.geometry.map((entry) => entry.key),
-      ['size'],
+      ['size', 'cornerRadius'],
     );
     assert.deepEqual(
       quick.transform.fields.map((entry) => entry.key),

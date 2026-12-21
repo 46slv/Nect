@@ -899,6 +899,7 @@ import { resolveArtworkMoveSelection, translateArtworkTargets } from './artwork-
 import { resolveArtworkQuickControls } from './artwork-quick-controls.js';
 import { isGradientFill } from './artwork-gradient.js';
 import { resolveGradientHandles, dragGradientHandle } from './gradient-handles.js';
+import { resolveRectangleCorners, rectangleCornerDragRadius } from './rectangle-corners.js';
 import { formatEyedropperPick, resolveEyedropperTarget, sampleArtworkPaint } from './eyedropper.js';
 import { artworkAlignments } from './artwork-alignment.js';
 import { artworkDistributions } from './artwork-distribution.js';
@@ -2714,6 +2715,7 @@ function numericLimits(n, key) {
   if (n.type === 'Resample Path' && key === 'spacing') return [0.0001, 100000];
   if (n.type === 'Subdivide Path' && key === 'segments') return [1, 32];
   if (n.type === 'Corner Round' && key === 'radius') return [0, 100000];
+  if (n.type === 'Rectangle' && key === 'cornerRadius') return [0, 100000];
   if (n.type === 'Trim Path' && ['start', 'end'].includes(key)) return [0, 1];
   if (n.type === 'Set Path Start' && key === 'start') return [0, 1];
   if (n.type === 'Geometry Repeater') {
@@ -5165,6 +5167,8 @@ function editorParameters(n) {
   if (n.type === 'Tangent Path') return [];
   if (!isTransform(n)) {
     const entries = activeParameters(n);
+    if (n.type === 'Rectangle' && !Object.hasOwn(n.params, 'cornerRadius'))
+      entries.push(['cornerRadius', parameter(n, 'cornerRadius')]);
     if (n.type === 'Boolean' && !n.booleanInputOrder && (n.params.b.source || n.params.b.locked))
       entries.push([booleanPendingInputKey, { type: 'Path', value: null, locked: false }]);
     if (n.type === 'Star') {
@@ -5386,9 +5390,11 @@ function field(n, key, q, inspector = false, overrides = {}) {
                                                       'Star',
                                                     ].includes(n.type)
                                                   ? 'Position'
-                                                  : key.includes('.')
-                                                    ? key.split('.').at(-1)
-                                                    : key;
+                                                  : n.type === 'Rectangle' && key === 'cornerRadius'
+                                                    ? 'Corner radius'
+                                                    : key.includes('.')
+                                                      ? key.split('.').at(-1)
+                                                      : key;
   if (n.type === 'Star') name = starParameterLabel(n.type, key);
   if (n.type === 'Keyer')
     name =
@@ -5537,7 +5543,7 @@ function field(n, key, q, inspector = false, overrides = {}) {
     control = (q.type === 'Vector2' ? displayed : [displayed])
       .map(
         (v, i) =>
-          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + axisName(i))}" data-value data-axis="${i}" value="${v === null ? '' : Number(['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) || (n.type === 'Geometry Repeater' && key === 'rotation') ? v : ((v * factor).toFixed?.(3) ?? v))}" ${locked ? 'disabled' : ''}>`,
+          `<input type="number" step="${n.type === 'Subdivide Path' && key === 'segments' ? '1' : 'any'}" ${numericAttributes(n, key)} data-value-factor="${factor}" aria-label="${esc(n.name + ' ' + name + axisName(i))}" data-value data-axis="${i}" value="${v === null ? '' : Number(['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) || (n.type === 'Geometry Repeater' && key === 'rotation') || (n.type === 'Rectangle' && key === 'cornerRadius') ? v : ((v * factor).toFixed?.(3) ?? v))}" ${locked ? 'disabled' : ''}>`,
       )
       .join('');
   if (angleDial && !q.source && !q.expression) control += repeaterAngleControl(n, q);
@@ -6780,6 +6786,7 @@ function expandedNodeBody(n, result) {
         isTransform(n) ||
         Object.hasOwn(n.params, k) ||
         (n.type === 'Mask' && ['feather', 'luminance'].includes(k)) ||
+        (n.type === 'Rectangle' && k === 'cornerRadius') ||
         (n.type === 'Boolean' && k === booleanPendingInputKey),
     )
     .map(([k, q]) => field(n, k, q))
@@ -7093,7 +7100,7 @@ function inspectorMarkup(n, l, result, results, move, duplication) {
     duplication.reason === `Duplicate in place uses artwork-move eligibility. ${move.reason}`;
   return `${n ? `<h3 class="inspector-node-title">${esc(nodeDisplayName(n))}</h3><p class="inspector-node-type">Node · ${esc(nodeTypeLabel(n.type))} · ${outputType(n) || 'Scalar X/Y'}</p>` : ''}${sourceNavigationPanel()}${penDraft ? '<p role="status">Draft curve. Finish to edit its graph and properties; Cancel path discards it.</p><div inert>' : ''}${
     n
-      ? `${bypassControl(n)}${n.type === 'Tangent Path' ? tangentCircleControls(n, result, true) : ''}${['Rectangle', 'Ellipse', 'Circle', 'Polygon', 'Star', 'Text'].includes(n.type) ? `<p class="font-note">Dimension handles edit selected ${esc(nodeTypeLabel(n.type))} output before downstream nodes. Position and its reference stay fixed.${n.type === 'Text' ? ' Font size changes glyph size, not a layout box width.' : ''}</p>` : ''}${operationControls(n)}${strokeControls(n)}${gradientControls(n)}${offsetControls(n)}${mirrorControls(n)}${cornerRoundControls(n)}${trimControls(n)}${setPathStartControls(n)}${setClosureControls(n)}${reversePathControls(n)}${subdivideControls(n)}${blendExpansionControls(n)}${expandStrokeControls(n)}${convertToPathControls(n)}${simplifyControls(n)}${puckerBloatControls(n)}${waveControls(n)}${taperControls(n)}${autoHandlesControls(n)}${bendControls(n)}${twistControls(n)}${polarControls(n)}${dashControls(n)}${resampleControls(n)}${roughenControls(n)}${smoothControls(n)}${radialControls(n)}${positionReferenceControls(n)}${transformControls(n)}${positionControllerControls(n)}${referenceControls(n, result)}${booleanInputNote(n)}${instancePointsControls(n)}${luminanceControls(n)}${n.type === 'Join Geometry' ? `${n.joinInputOrder.length >= 1024 ? '<p class="font-note">Input socket limit reached (1,024). Disconnect an unlocked additional input to free a socket.</p>' : ''}<p class="font-note">Connect paths; the last input adds a spare automatically (up to 1,024 sockets; 256 geometry groups). Bundle inputs without cutting or welding. Shared transforms and paint apply to all; overlapping transparent groups remain independently painted. Use Boolean Union to merge silhouettes.</p>` : ''}${repeaterControls(n)}${characterControls(n)}${textControls(n)}${multiPathControls(n)}${['Curve', 'Multi Path'].includes(n.type) ? ownedPointFields(n) : n.type === 'Path Remap' ? remapFields(n, result, true) : ''}${editorParameters(
+      ? `${bypassControl(n)}${n.type === 'Tangent Path' ? tangentCircleControls(n, result, true) : ''}${['Rectangle', 'Ellipse', 'Circle', 'Polygon', 'Star', 'Text'].includes(n.type) ? `<p class="font-note">Dimension handles edit selected ${esc(nodeTypeLabel(n.type))} output before downstream nodes. Position and its reference stay fixed.${n.type === 'Text' ? ' Font size changes glyph size, not a layout box width.' : ''}${n.type === 'Rectangle' ? ' Corner handles set the uniform Corner radius (clamped to half the shorter side); use Corner Round for path-based rounding.' : ''}</p>` : ''}${operationControls(n)}${strokeControls(n)}${gradientControls(n)}${offsetControls(n)}${mirrorControls(n)}${cornerRoundControls(n)}${trimControls(n)}${setPathStartControls(n)}${setClosureControls(n)}${reversePathControls(n)}${subdivideControls(n)}${blendExpansionControls(n)}${expandStrokeControls(n)}${convertToPathControls(n)}${simplifyControls(n)}${puckerBloatControls(n)}${waveControls(n)}${taperControls(n)}${autoHandlesControls(n)}${bendControls(n)}${twistControls(n)}${polarControls(n)}${dashControls(n)}${resampleControls(n)}${roughenControls(n)}${smoothControls(n)}${radialControls(n)}${positionReferenceControls(n)}${transformControls(n)}${positionControllerControls(n)}${referenceControls(n, result)}${booleanInputNote(n)}${instancePointsControls(n)}${luminanceControls(n)}${n.type === 'Join Geometry' ? `${n.joinInputOrder.length >= 1024 ? '<p class="font-note">Input socket limit reached (1,024). Disconnect an unlocked additional input to free a socket.</p>' : ''}<p class="font-note">Connect paths; the last input adds a spare automatically (up to 1,024 sockets; 256 geometry groups). Bundle inputs without cutting or welding. Shared transforms and paint apply to all; overlapping transparent groups remain independently painted. Use Boolean Union to merge silhouettes.</p>` : ''}${repeaterControls(n)}${characterControls(n)}${textControls(n)}${multiPathControls(n)}${['Curve', 'Multi Path'].includes(n.type) ? ownedPointFields(n) : n.type === 'Path Remap' ? remapFields(n, result, true) : ''}${editorParameters(
           n,
         )
           .filter(
@@ -7101,6 +7108,7 @@ function inspectorMarkup(n, l, result, results, move, duplication) {
               (isTransform(n) ||
                 Object.hasOwn(n.params, k) ||
                 (n.type === 'Mask' && ['feather', 'luminance'].includes(k)) ||
+                (n.type === 'Rectangle' && k === 'cornerRadius') ||
                 (n.type === 'Boolean' && k === booleanPendingInputKey)) &&
               !['Path', 'PaintedPath', 'Image'].includes(q.type),
           )
@@ -8797,6 +8805,129 @@ function syncGradientParameterControls(nodeId, key, value, nodeType) {
     }
   }
 }
+// Keep visible parameter fields synchronized while a rectangle corner handle
+// previews in the detached gesture document. Node cards and Quick Properties
+// both use the same `.field[data-node][data-key]` contract.
+function syncCornerRadiusControls(nodeId, value) {
+  if (!Number.isFinite(value)) return;
+  const text = String(Number(value.toFixed(2)));
+  for (const row of app.querySelectorAll('.field[data-node][data-key="cornerRadius"]')) {
+    if (row.dataset.node !== nodeId) continue;
+    for (const input of row.querySelectorAll('input[data-value][data-axis]')) {
+      if (input.dataset.axis === '0') input.value = text;
+    }
+  }
+}
+function cornerHandleContext(layer = displayLayer(), result = null) {
+  if (penDraft || characterEdit || canvasTextEdit) return null;
+  if (!['select', 'direct'].includes(tool)) return null;
+  if (!layer || !layerShown(layer)) return null;
+  const artworkSelected =
+    artworkTarget === layer.id && artworkSelection.size === 1 && artworkSelection.has(layer.id);
+  const selectedNodeId =
+    !artworkTarget && selection.size === 1 && selection.has(selected) ? selected : null;
+  if (!artworkSelected && !selectedNodeId) return null;
+  const readCornerRadius =
+    result && typeof result.parameterValue === 'function'
+      ? (nodeId) => {
+          try {
+            return result.parameterValue(nodeId, 'cornerRadius');
+          } catch {
+            return undefined;
+          }
+        }
+      : null;
+  const resolved = resolveRectangleCorners(layer, {
+    selectedNodeId,
+    artworkTarget: artworkSelected ? layer.id : null,
+    zoom: canvasScale(),
+    readCornerRadius,
+  });
+  if (!resolved.supported && resolved.code === 'not-rectangle') return null;
+  return resolved;
+}
+const cornerRadiusText = (value) => String(Number(Number(value).toFixed(2)));
+function cornerStatusPill(text, x, y, scale, state, guard = '', detail = '') {
+  const lines = detail ? [text, detail] : [text],
+    width = Math.max(96, Math.ceil(Math.max(...lines.map((line) => line.length)) * 6.2 + 20)),
+    height = lines.length === 1 ? 18 : 34;
+  return `<g class="corner-status ${state}" data-corner-status="${esc(state)}"${guard ? ` data-corner-guard="${esc(guard)}"` : ''} pointer-events="none" transform="translate(${x} ${y})"><g transform="scale(${1 / scale})"><rect x="0" y="${-height}" width="${width}" height="${height}" rx="${height / 2}"/>${lines.map((line, index) => `<text x="9" y="${-height + 12 + index * 13}">${esc(line)}</text>`).join('')}</g></g>`;
+}
+function cornerOverlay(result = null) {
+  const resolved = cornerHandleContext(displayLayer(), result);
+  if (!resolved) return '';
+  const scale = canvasScale();
+  if (!resolved.supported) {
+    if (
+      resolved.code !== 'transform-route' ||
+      !resolved.rectangle ||
+      !resolved.center ||
+      !resolved.size
+    )
+      return '';
+    const x0 = resolved.center[0] - resolved.size[0] / 2,
+      y0 = resolved.center[1] - resolved.size[1] / 2,
+      pillX = Math.max(4 / scale, x0),
+      pillY = y0 - 18 / scale < 2 ? y0 + 26 / scale : y0 - 8 / scale;
+    return `<g class="corner-controls readonly" data-corner-node="${esc(resolved.nodeId)}" data-corner-layer="${esc(resolved.layerId)}" data-corner-editable="false" aria-label="Rectangle corner handles unavailable">${cornerStatusPill('Live corners unavailable · Transform downstream', pillX, pillY, scale, 'readonly', 'transform-route')}</g>`;
+  }
+  const center = resolved.center,
+    size = resolved.size,
+    x0 = center[0] - size[0] / 2,
+    y0 = center[1] - size[1] / 2,
+    effective = cornerRadiusText(resolved.effectiveRadius);
+  if (!resolved.handles.length && resolved.editable) return '';
+  const rotations = {
+      'top-left': 0,
+      'top-right': 90,
+      'bottom-right': 180,
+      'bottom-left': 270,
+    },
+    handles = resolved.handles
+      .map((handle) => {
+        const [x, y] = handle.position,
+          readonly = !handle.editable,
+          hint = readonly
+            ? `Corner radius · Read-only: ${handle.reason}`
+            : 'Corner radius · Drag inward to round; Esc cancels',
+          label =
+            handle.id === 'top-left'
+              ? `<text class="corner-handle-label" x="13" y="4">Radius ${esc(effective)}</text>`
+              : '';
+        return `<g class="corner-handle ${esc(handle.id)}${readonly ? ' readonly' : ''}" data-corner-handle="${esc(handle.id)}" data-corner-node="${esc(resolved.nodeId)}" data-corner-layer="${esc(resolved.layerId)}" data-corner-editable="${handle.editable}" aria-label="${esc(`${handle.label}${readonly ? ' (read-only)' : ''}`)}" transform="translate(${x} ${y})"><title>${esc(hint)}</title><g transform="scale(${1 / scale})"><circle class="corner-handle-hit" r="14"/><circle class="corner-handle-ring" r="7"/><path class="corner-handle-glyph" d="M-3 -3 V0 M-3 -3 H0" transform="rotate(${rotations[handle.id] || 0})"/>${label}</g></g>`;
+      })
+      .join('');
+  let pillX = Math.max(4 / scale, x0),
+    pillHeight = resolved.editable ? 18 : 34,
+    pillTop = y0 - (pillHeight + 8) / scale;
+  if (pillTop < 2 / scale) pillTop = y0 + 8 / scale;
+  let pillY = pillTop + pillHeight / scale,
+    status = '';
+  if (!resolved.editable) {
+    const clamped =
+      resolved.cornerRadius > resolved.maxRadius
+        ? ` · clamped to ${cornerRadiusText(resolved.maxRadius)}`
+        : '';
+    status = cornerStatusPill(
+      `Corner radius ${cornerRadiusText(resolved.cornerRadius)}${clamped}`,
+      pillX,
+      pillY,
+      scale,
+      'readonly',
+      '',
+      `Read-only · ${resolved.reason}`,
+    );
+  } else if (drag?.type === 'corner-handle' && drag.nodeId === resolved.nodeId) {
+    status = cornerStatusPill(
+      `Corner radius ${cornerRadiusText(resolved.cornerRadius)} / ${cornerRadiusText(resolved.maxRadius)}`,
+      pillX,
+      pillY,
+      scale,
+      'editable',
+    );
+  }
+  return `<g class="corner-controls${resolved.editable ? '' : ' readonly'}" data-corner-overlay data-corner-source="${esc(resolved.source)}" data-corner-node="${esc(resolved.nodeId)}" data-corner-layer="${esc(resolved.layerId)}" data-corner-editable="${resolved.editable}" data-corner-reason="${esc(resolved.reason || '')}" data-corner-radius="${resolved.cornerRadius}" data-corner-max="${resolved.maxRadius}" aria-label="Rectangle corner handles">${status}${handles}</g>`;
+}
 function canvasOverlay(n, result) {
   if (canvasTextEdit) return canvasTextOverlay(result);
   if (characterEdit) return characterOverlay(result);
@@ -8815,6 +8946,7 @@ function canvasOverlay(n, result) {
         })
         .join('') +
       gradient +
+      cornerOverlay(result) +
       textWrapResizeOverlay(result)
     );
   }
@@ -8915,6 +9047,7 @@ function canvasOverlay(n, result) {
   }
   if (n.type === 'Transform') out += transformOverlay(n, result);
   out += objectResizeOverlay(n, result);
+  out += cornerOverlay(result);
   out += textWrapResizeOverlay(result);
   return out;
 }
@@ -13301,7 +13434,7 @@ app.addEventListener('click', async (e) => {
         case 'help': {
           let dialog = document.createElement('dialog');
           dialog.innerHTML =
-            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit; Ctrl/Cmd+0 fits the artboard. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><p>Tools: A Direct selection, V Select, P Pen, C Circle, M or R Rectangle, L Ellipse, T Text, I Eyedropper. Ctrl/Cmd+2 locks the selected artwork or Layers; Ctrl/Cmd+Alt+2 unlocks all Layers. Ctrl/Cmd+3 hides the selection; Ctrl/Cmd+Alt+3 shows all Layers. Ctrl/Cmd+G groups selected Layers into a Folder; Ctrl/Cmd+Shift+G ungroups the selected Folder or its member Layers. These shortcuts pause while typing, composing text, or while a dialog, Project Manager or Pen draft is active; each action is one Undo.</p><button>Close</button>';
+            '<h3>Nect SVG</h3><p>The editor starts with a blank document. New creates a blank document; + Blank layer appends an empty vector Output. Each layer owns an independent node composition. Toolbar shapes and Text append independent artwork. Rectangle also exposes Corner radius and four Live Corner handles; Corner Round stays the path-based corner fillet for generated or open paths. Canvas or Layers selects final artwork; graph titles select a source node. Drag the node-stage outline/marker for source edits. Blank canvas clears selection. Shift-drag locks horizontal, vertical or 45°; release Shift to move freely. Focus the artboard for Arrow: 1 unit, Shift+Arrow: 10; unsupported artwork shows its reason.</p><p>Pen creates independent Curve artwork without replacing existing layers. Click for corners, drag for Bézier handles, and click the first point to close. Enter, Escape or Finish path finishes an open curve. Cancel path discards the detached draft. One-point drafts are discarded on finish. Each finished path is one Undo. Add node → Curve and Use as output remain explicit graph operations.</p><p>Connect closed paths to Boolean A/B. Drag a path to Add input for C and later inputs. Save JSON retains all nodes and edits; SVG is the evaluated artwork.</p><p>Ctrl+Z / Ctrl+Shift+Z: Undo / Redo. Focus either view for +/− zoom, Ctrl/Cmd+1 actual size, Shift+1 fit; Ctrl/Cmd+0 fits the artboard. Artboard: plain wheel pans; Shift+wheel pans horizontally; Ctrl/Cmd+wheel zooms at the pointer. Space + drag or middle drag pans. Fit artboard centers the artboard; 100% is one document unit per CSS pixel.</p><p>Node graph: Ctrl/Cmd+D duplicates selected nodes beside the selection in one Undo. Middle drag, Ctrl/Cmd+Shift+drag or Space+drag pans; Alt or Ctrl/Cmd+wheel zooms (5–200%). Ctrl/Cmd+1 restores actual size while the graph is focused. Hold a dragged node near an edge to scroll; right/bottom grow automatically, left/top stop at the origin. Node edges and centers snap into alignment within 6 screen pixels; hold Ctrl/Cmd during the drag to bypass. Escape cancels a node drag. Fit all frames measured cards; Shift+2 fits selected cards. Reset view restores 100% at the origin. Fitting is limited to 5–200%.</p><p>Tools: A Direct selection, V Select, P Pen, C Circle, M or R Rectangle, L Ellipse, T Text, I Eyedropper. Ctrl/Cmd+2 locks the selected artwork or Layers; Ctrl/Cmd+Alt+2 unlocks all Layers. Ctrl/Cmd+3 hides the selection; Ctrl/Cmd+Alt+3 shows all Layers. Ctrl/Cmd+G groups selected Layers into a Folder; Ctrl/Cmd+Shift+G ungroups the selected Folder or its member Layers. These shortcuts pause while typing, composing text, or while a dialog, Project Manager or Pen draft is active; each action is one Undo.</p><button>Close</button>';
           dialog.querySelector('button').onclick = () => closeEditorDialog(dialog);
           showEditorDialog(dialog);
           break;
@@ -17128,6 +17261,49 @@ app.addEventListener('pointerdown', (e) => {
     stage.setPointerCapture?.(e.pointerId);
     return;
   }
+  const cornerHandleElement = e.target.closest('[data-corner-handle]');
+  if (cornerHandleElement && e.button === 0 && !control) {
+    e.preventDefault();
+    if (!['select', 'direct'].includes(tool) || session.hasGesture) return;
+    const resolved = cornerHandleContext(),
+      cornerId = cornerHandleElement.dataset.cornerHandle,
+      handle = resolved?.handles?.find((entry) => entry.id === cornerId);
+    if (
+      !resolved ||
+      !handle ||
+      resolved.nodeId !== cornerHandleElement.dataset.cornerNode ||
+      resolved.layerId !== cornerHandleElement.dataset.cornerLayer
+    ) {
+      render();
+      return;
+    }
+    stage.focus({ preventScroll: true });
+    if (resolved.editable !== true || handle.editable !== true) {
+      notify(handle.reason || resolved.reason || 'Corner radius is read-only', true);
+      return;
+    }
+    drag = {
+      type: 'corner-handle',
+      corner: cornerId,
+      nodeId: resolved.nodeId,
+      layerId: resolved.layerId,
+      resolved,
+      start: canvasPoint(e),
+      startClient: [e.clientX, e.clientY],
+      selectionIdentity: JSON.stringify([
+        activeLayer,
+        selected,
+        artworkTarget,
+        [...selection].sort(),
+        [...artworkSelection].sort(),
+      ]),
+      pointerId: e.pointerId,
+      capture: stage,
+      started: false,
+    };
+    stage.setPointerCapture?.(e.pointerId);
+    return;
+  }
   const tangentHandle = e.target.closest('[data-tangent-handle]');
   if (tool !== 'pen' && tangentHandle && e.button === 0) {
     e.preventDefault();
@@ -17138,7 +17314,7 @@ app.addEventListener('pointerdown', (e) => {
     tool === 'direct' &&
     e.button === 0 &&
     !e.target.closest(
-      '[data-guide],[data-text-wrap-resize],[data-object-resize],[data-transform-handle],[data-position-handle],[data-point],[data-path-unit-move],[data-node-stage-move]',
+      '[data-guide],[data-text-wrap-resize],[data-object-resize],[data-transform-handle],[data-position-handle],[data-point],[data-path-unit-move],[data-node-stage-move],[data-corner-handle]',
     )
   ) {
     const doc = displayDocument(),
@@ -17241,7 +17417,7 @@ app.addEventListener('pointerdown', (e) => {
     return;
   }
   const dedicated = e.target.closest(
-    '[data-text-wrap-resize],[data-object-resize],[data-transform-handle],[data-position-handle],[data-point],[data-path-unit-move],[data-node-stage-move]',
+    '[data-text-wrap-resize],[data-object-resize],[data-transform-handle],[data-position-handle],[data-point],[data-path-unit-move],[data-node-stage-move],[data-corner-handle]',
   );
   if (tool === 'select' && !dedicated) {
     if (document.querySelector('dialog[open]')) return;
@@ -17927,6 +18103,53 @@ function movePointer(e) {
     return;
   }
   if (!drag || (drag.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+  if (drag.type === 'corner-handle') {
+    const layer = current(),
+      node = layer?.nodes?.find((entry) => entry.id === drag.nodeId),
+      q = node?.params?.cornerRadius,
+      identity = JSON.stringify([
+        activeLayer,
+        selected,
+        artworkTarget,
+        [...selection].sort(),
+        [...artworkSelection].sort(),
+      ]);
+    if (
+      current().id !== drag.layerId ||
+      node?.id !== drag.nodeId ||
+      node.bypassed ||
+      current().locked ||
+      node.locked === true ||
+      !layerShown(current()) ||
+      (q && (q.locked || q.source || q.expression)) ||
+      drag.resolved?.editable !== true ||
+      identity !== drag.selectionIdentity
+    ) {
+      cancelInteraction();
+      return;
+    }
+    if (
+      !drag.started &&
+      Math.hypot(e.clientX - drag.startClient[0], e.clientY - drag.startClient[1]) < 3
+    )
+      return;
+    const pointer = canvasPoint(e),
+      next = rectangleCornerDragRadius(drag.resolved, drag.corner, drag.start, pointer);
+    if (next === null || !Number.isFinite(next)) return;
+    if (
+      !updateCanvasGesture(
+        { kind: 'parameter', layerId: drag.layerId, nodeId: drag.nodeId, key: 'cornerRadius' },
+        { value: next },
+      )
+    )
+      return;
+    drag.started = true;
+    drag.lastValue = next;
+    drag.lastPointer = { clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId };
+    syncCornerRadiusControls(drag.nodeId, next);
+    updateCanvas();
+    return;
+  }
   if (drag.type === 'gradient-handle') {
     const layer = current(),
       node = layer?.nodes?.find((entry) => entry.id === drag.nodeId),
@@ -19724,6 +19947,7 @@ document.addEventListener('keydown', (e) => {
       'transform',
       'object-resize',
       'gradient-handle',
+      'corner-handle',
       'point-handles',
       'path-unit',
     ].includes(drag?.type) &&
@@ -19735,9 +19959,14 @@ document.addEventListener('keydown', (e) => {
   }
   if (
     (artworkDrag() && e.key === 'Delete') ||
-    ['transform', 'object-resize', 'gradient-handle', 'point-handles', 'path-unit'].includes(
-      drag?.type,
-    )
+    [
+      'transform',
+      'object-resize',
+      'gradient-handle',
+      'corner-handle',
+      'point-handles',
+      'path-unit',
+    ].includes(drag?.type)
   ) {
     // A pending direct manipulation owns its document snapshot. Do not let
     // Delete interleave a second document action. Transform handles also block
