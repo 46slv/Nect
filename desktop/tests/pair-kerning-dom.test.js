@@ -158,6 +158,11 @@ test('pair kerning controls: caret/range identity, sparse history, scrub/cancel,
     await edit(bad);
     assert.equal(saved(), manual);
   }
+  assert.equal(
+    field().value,
+    '-123.5',
+    'blank or invalid pair kerning restores the authored anchor value',
+  );
   field().value = '88';
   field().dispatchEvent(
     new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),

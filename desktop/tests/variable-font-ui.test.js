@@ -279,6 +279,15 @@ window.installedPreparationTest = {
   axis.value = '701';
   axis.dispatchEvent(new win.Event('change', { bubbles: true }));
   await wait(() => current().variation.axes.wght === 701, 'custom axes');
+  const customAxis = snapshot();
+  axis = document.querySelector('.inspector-body [data-variable-axis="wght"]');
+  axis.value = '';
+  axis.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(current().variation.axes.wght, 701, 'blank axis change keeps the authored weight');
+  assert.equal(snapshot(), customAxis, 'blank axis change adds no authored edit');
+  axis = document.querySelector('.inspector-body [data-variable-axis="wght"]');
+  assert.equal(axis.value, '701', 'blank axis change restores the authored display');
   assert.equal(
     instanceSelect().querySelector('option[selected]').value,
     '',

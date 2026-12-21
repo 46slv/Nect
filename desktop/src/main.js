@@ -126,6 +126,13 @@ import {
 import './style.css';
 import { createNumericControlBehavior } from './numeric-control-behavior.js';
 import {
+  canonicalNumericDisplay,
+  createNumericControlRegistry,
+  numericAttributes,
+  parseNumericText,
+  settleNumericControlDisplay,
+} from './numeric-control-registry.js';
+import {
   GRID_OPACITY_SURFACE,
   GEOMETRY_REPEATER_ROTATION_SURFACE,
   nodeParameterSurface,
@@ -2696,52 +2703,150 @@ function runShortcutCommand(shortcut) {
     commandChange('dissolve-layer-folder', plan.payload, plan.status);
   }
 }
-function canonicalNumericDisplay(n, key, value, factor = 1) {
-  if (value === null || value === undefined) return '';
-  return String(
-    Number(
-      ['Radial Gradient Fill', 'Angular Gradient Fill'].includes(n.type) ||
-        (n.type === 'Geometry Repeater' && key === 'rotation') ||
-        (n.type === 'Rectangle' && key === 'cornerRadius')
-        ? value
-        : ((value * factor).toFixed?.(3) ?? value),
-    ),
-  );
-}
 function settleNumericControl(input, result) {
-  if (!input.matches('input[type="number"], input[data-numeric-expression]')) return;
-  if (result === null) {
-    input.value = input.defaultValue;
-    return;
-  }
-  const field = input.closest('.field[data-node]'),
-    n = field && current().nodes.find((node) => node.id === field.dataset.node),
-    q = n && parameter(n, field.dataset.key);
-  let display = null;
-  if (
-    q &&
-    ['Scalar', 'Vector2'].includes(q.type) &&
-    (input.dataset.value !== undefined || input.dataset.base !== undefined)
-  ) {
-    const values = q.type === 'Vector2' ? q.value : [q.value],
-      value = values[Number(input.dataset.axis || 0)],
-      factor = Number(input.dataset.valueFactor || 1);
-    if (typeof value === 'number' && Number.isFinite(value))
-      display =
-        input.dataset.base !== undefined
-          ? String(value * factor)
-          : canonicalNumericDisplay(n, field.dataset.key, value, factor);
-  }
-  // Controls without a direct parameter already show their normalized text.
-  if (display === null && input.value.trim() && Number.isFinite(Number(input.value)))
-    display = input.value;
-  if (!display || !display.trim() || !Number.isFinite(Number(display))) {
-    input.value = input.defaultValue;
-    return;
-  }
-  input.value = display;
-  input.defaultValue = display;
+  settleNumericControlDisplay(input, result, (target) => {
+    const field = target.closest('.field[data-node]'),
+      n = field && current().nodes.find((node) => node.id === field.dataset.node),
+      q = n && parameter(n, field.dataset.key);
+    if (
+      q &&
+      ['Scalar', 'Vector2'].includes(q.type) &&
+      (target.dataset.value !== undefined || target.dataset.base !== undefined)
+    ) {
+      const values = q.type === 'Vector2' ? q.value : [q.value],
+        value = values[Number(target.dataset.axis || 0)],
+        factor = Number(target.dataset.valueFactor || 1);
+      if (typeof value === 'number' && Number.isFinite(value))
+        return {
+          node: n,
+          key: field.dataset.key,
+          value,
+          factor,
+          base: target.dataset.base !== undefined,
+        };
+    }
+    return null;
+  });
 }
+// Numeric controls receive application state only through these callbacks; the
+// registry module stays pure and cannot import this entry point.
+const numericRegistry = createNumericControlRegistry({
+  session: () => session,
+  current: () => current(),
+  doc: () => history.doc,
+  history: () => history,
+  sourceEpoch: () => sourceEpoch,
+  selected: () => selected,
+  selection: () => selection,
+  artworkTarget: () => artworkTarget,
+  artworkSelection: () => artworkSelection,
+  characterEdit: () => characterEdit,
+  displayLayer: () => displayLayer(),
+  displayDocument: () => displayDocument(),
+  characterContext: (result) => characterContext(result),
+  pairContext: (context) => pairContext(context),
+  matchesPairInput: (input, context, pair) => matchesPairInput(input, context, pair),
+  selectedNode: () => selectedNode(),
+  selectedPointIds: (n) => selectedPointIds(n),
+  pointScopeIdentity: (...args) => pointScopeIdentity(...args),
+  pointPanelSource: (...args) => pointPanelSource(...args),
+  samePointScope: (...args) => samePointScope(...args),
+  evaluate: (layer, fonts, imageAssets) => evaluate(layer, fonts, imageAssets),
+  fonts: () => fonts,
+  activeFonts: () => activeFonts(),
+  resolveFonts: (doc, fonts) => resolveFonts(doc, fonts),
+  evaluatedParameter: (nodeId, key) => renderEvaluation.parameterValue(nodeId, key),
+  inputComposing: (input) => inputComposing(input),
+  penDraft: () => penDraft,
+  nameEdit: () => nameEdit,
+  variableAction: () => variableAction,
+  drag: () => drag,
+  setDragPreview: (preview) => {
+    if (drag) drag.preview = preview;
+  },
+  setDragCommandTarget: (target) => {
+    if (drag) drag.commandTarget = target;
+  },
+  hasOpenDialog: () => !!document.querySelector('dialog[open]'),
+  documentRoot: () => document,
+  storage: () => {
+    try {
+      return typeof localStorage === 'undefined' ? null : localStorage;
+    } catch {
+      return null;
+    }
+  },
+  pointerActive: () => pointerActive,
+  notify: (text, bad) => notify(text, bad),
+  render: () => render(),
+  scheduleRender: () => scheduleRender(),
+  updateCanvas: (immediate) => updateCanvas(immediate),
+  fitCanvas: () => fitCanvas(),
+  cancelInteraction: (renderView) => cancelInteraction(renderView),
+  settleNumericControl: (input, result) => settleNumericControl(input, result),
+  commandChange: (...args) => commandChange(...args),
+  editGuides: (...args) => editGuides(...args),
+  editAlignmentSpacing: (input, commit) => editAlignmentSpacing(input, commit),
+  saveAlignmentPreferences: () => saveAlignmentPreferences(),
+  ALIGN_PREFERENCES_KEY,
+  alignmentPreferences: () => alignmentPreferences,
+  guideSettings: (doc) => guideSettings(doc),
+  artboardUnit: () => artboardUnit,
+  layoutDraft: () => layoutDraft,
+  setLayoutDraft: (value) => {
+    layoutDraft = value;
+  },
+  layoutOpen: () => layoutOpen,
+  layoutConfig: () => layoutConfig(),
+  pngPpi: () => pngPpi,
+  setPngPpi: (value) => {
+    pngPpi = value;
+  },
+  pngExportMode: () => pngExportMode,
+  pngSettingsRevision: () => pngSettingsRevision,
+  bumpPngSettingsRevision: () => {
+    pngSettingsRevision++;
+  },
+  pngDimensions,
+  selectedPngExportPreset: () => selectedPngExportPreset,
+  setSelectedPngExportPreset: (value) => {
+    selectedPngExportPreset = value;
+  },
+  clearExportPresetSelection: (format) => clearExportPresetSelection(format),
+  updatePngExportPreview: () => updatePngExportPreview(),
+  invalidatePngNumericScrub: () => invalidatePngNumericScrub(),
+  remapBatches: () => remapBatches,
+  remapBatchInputVersions: () => remapBatchInputVersions,
+  remapBatch: (id) => remapBatch(id),
+  pointSpacingDraft: () => pointSpacingDraft,
+  setPointSpacingDraft: (value) => {
+    pointSpacingDraft = value;
+  },
+  pointDeltaDraft: () => pointDeltaDraft,
+  setPointDeltaDraft: (value) => {
+    pointDeltaDraft = value;
+  },
+  pointAlignmentActions: () => pointAlignmentActions,
+  pointDeltaMatches: (nodeId, ids) => pointDeltaMatches(nodeId, ids),
+  stagePointDelta: (input) => stagePointDelta(input),
+  cancelPointDelta: () => cancelPointDelta(),
+  stagePointSpacing: (input) => stagePointSpacing(input),
+  gridOpacityDraft: () => gridOpacityDraft,
+  setGridOpacityDraft: (value) => {
+    gridOpacityDraft = value;
+  },
+  previewGridOpacity: (value, text) => previewGridOpacity(value, text),
+  cancelGridOpacity: () => cancelGridOpacity(),
+  flushArrangementText: (nodeId, root) => flushArrangementText(nodeId, root),
+  preparedChange: (...args) => preparedChange(...args),
+  remapOutputBinding: (input) => remapOutputNumericBinding(input),
+  remapIndividualBinding: (input) => remapIndividualNumericBinding(input),
+  onNumericEscape: (input) => {
+    numericInputDrafts.delete(input);
+    remapOutputEdited.delete(input);
+    if (needsRender) scheduleRender();
+  },
+});
 function resetTransient() {
   keyColorRecipePanel.close(false);
   hslPicker.close();
@@ -2810,138 +2915,6 @@ function resetTransient() {
   wiring = null;
   releaseWirePointer(oldWire);
   penId = null;
-}
-// Bounds are shared by rendered controls and pointer scrubbing.
-function numericLimits(n, key) {
-  const surface = nodeParameterSurface(n.type, key);
-  if (surface)
-    return [
-      surface.value.hard.min ?? -Number.MAX_VALUE,
-      surface.value.hard.max ?? Number.MAX_VALUE,
-    ];
-  if (n.type === 'Mask' && key === 'feather') return [0, MAX_MASK_FEATHER];
-  if (n.type === 'Keyer' && ['tolerance', 'softness'].includes(key)) return [0, 1];
-  if (n.params.tonePower && key === 'tonePower') return [0.1, 10];
-  if (hasDotControls(n.type)) {
-    if (key === 'dotSize') return [1, 1024];
-    if (key === 'dotSides') return [3, 32];
-    if (key === 'dotRotation') return [-360, 360];
-    if (key === 'starInnerRatio') return [0.05, 0.95];
-  }
-  if (['Luminance Instances', 'Luminance to Points'].includes(n.type)) {
-    if (['minScale', 'maxScale'].includes(key)) return [0, 100];
-    if (['minRotation', 'maxRotation'].includes(key)) return [-360, 360];
-  }
-  if (
-    [
-      'Halftone',
-      'Ordered Dither',
-      'Line Screen',
-      'Error Diffusion Dither',
-      'Ordered Dither Image',
-      'Error Diffusion Dither Image',
-      'Luminance Instances',
-      'Luminance to Points',
-    ].includes(n.type) &&
-    key === 'pitch'
-  )
-    return [1, 1024];
-  if (
-    [
-      'Halftone',
-      'Ordered Dither',
-      'Line Screen',
-      'Error Diffusion Dither',
-      'Ordered Dither Image',
-      'Error Diffusion Dither Image',
-      'Luminance Instances',
-      'Luminance to Points',
-    ].includes(n.type) &&
-    key === 'gridOrigin'
-  )
-    return [-100000, 100000];
-  if (n.type === 'Angular Gradient Fill') {
-    if (key === 'center') return [-100000, 100000];
-    if (key === 'angle') return [-360, 360];
-    if (key === 'position1' || key === 'position2') return [0, 1];
-  }
-  if (n.type === 'Radial Gradient Fill') {
-    if (key === 'center') return [-100000, 100000];
-    if (key === 'radius') return [0.0001, 100000];
-  }
-  if (n.type === 'Closed Path Offset') {
-    if (key === 'miterLimit') return [1, 100];
-    if (key === 'amount') return [-100000, 100000];
-  }
-  if (isTransform(n) && key === 'skew') return [-89.89, 89.89];
-  if (n.type === 'Stroke') {
-    if (key === 'width') return [0, 100000];
-    if (key === 'miterLimit') return [1, 10000];
-    if (key === 'dashOffset') return [-100000, 100000];
-  }
-  if (n.type === 'Expand Stroke' && ['startWidthMultiplier', 'endWidthMultiplier'].includes(key))
-    return [0, 4];
-  if (n.type === 'Dash Path' && key === 'dashLength') return [0.0001, 100000];
-  if (n.type === 'Dash Path' && key === 'gapLength') return [0, 100000];
-  if (n.type === 'Dash Path' && key === 'offset') return [-100000, 100000];
-  if (n.type === 'Auto Handles' && key === 'strength') return [0, 1];
-  if (n.type === 'Taper' && key === 'amount') return [-50, 50];
-  if (n.type === 'Bend Points' && key === 'angle') return [-180, 180];
-  if (n.type === 'Polar Transform' && ['width', 'height', 'radius'].includes(key))
-    return [0.0001, 100000];
-  if (n.type === 'Polar Transform' && key === 'angle') return [-360, 360];
-  if (n.type === 'Twist Points' && key === 'angle') return [-360, 360];
-  if (n.type === 'Wave Points' && key === 'amplitude') return [-100000, 100000];
-  if (n.type === 'Wave Points' && key === 'wavelength') return [0.0001, 100000];
-  if (n.type === 'Wave Points' && key === 'phase') return [-360, 360];
-  if (n.type === 'Pucker & Bloat' && key === 'amount') return [-100, 100];
-  if (n.type === 'Simplify Path' && key === 'tolerance') return [0, 100000];
-  if (n.type === 'Smooth Path' && key === 'factor') return [0, 1];
-  if (n.type === 'Smooth Path' && key === 'iterations') return [1, 50];
-  if (n.type === 'Roughen' && key === 'amount') return [0, 100000];
-  if (n.type === 'Roughen' && key === 'seed') return [0, 2147483647];
-  if (n.type === 'Resample Path' && key === 'count') return [2, 1024];
-  if (n.type === 'Resample Path' && key === 'spacing') return [0.0001, 100000];
-  if (n.type === 'Subdivide Path' && key === 'segments') return [1, 32];
-  if (n.type === 'Corner Round' && key === 'radius') return [0, 100000];
-  if (n.type === 'Rectangle' && key === 'cornerRadius') return [0, 100000];
-  if (n.type === 'Trim Path' && ['start', 'end'].includes(key)) return [0, 1];
-  if (n.type === 'Set Path Start' && key === 'start') return [0, 1];
-  if (n.type === 'Geometry Repeater') {
-    if (key === 'count') return [n.operation === 'ae-2d' ? 0 : 1, 256];
-    if (key === 'offset') return [-256, 256];
-    if (key === 'scale') return [-1000, 1000];
-    if (key === 'alternateScale') return [0.01, 1000];
-    if (['startOpacity', 'endOpacity'].includes(key)) return [0, 100];
-  }
-  if (['Polygon', 'Star'].includes(n.type)) {
-    if (['sides', 'points'].includes(key)) return [3, 256];
-    if (key === 'radius' || key === 'outerRadius')
-      return [n.type === 'Star' ? n.params.innerRadius.value : Number.MIN_VALUE, 100000];
-    if (key === 'innerRadius') return [Number.MIN_VALUE, n.params.outerRadius.value];
-  }
-  return [-Number.MAX_VALUE, Number.MAX_VALUE];
-}
-function numericAttributes(n, key) {
-  if (n.type === 'Mask' && key === 'feather')
-    return `min="0" max="${MAX_MASK_FEATHER}" data-scrub-step="0.25" title="Gaussian standard deviation in Mask input document units; later appearance transforms scale it"`;
-  const surface = nodeParameterSurface(n.type, key),
-    [min, max] = numericLimits(n, key),
-    scrubStep =
-      surface?.edit.step ??
-      (['scale', 'scaleWidth'].includes(key) && isTransform(n)
-        ? 1
-        : key === 'scale' ||
-            (n.type === 'Resample Path' && key === 'spacing') ||
-            (n.type === 'Smooth Path' && key === 'factor') ||
-            (n.type === 'Auto Handles' && key === 'strength') ||
-            (n.type === 'Expand Stroke' &&
-              ['startWidthMultiplier', 'endWidthMultiplier'].includes(key)) ||
-            (n.type === 'Trim Path' && ['start', 'end'].includes(key)) ||
-            (n.type === 'Set Path Start' && key === 'start')
-          ? 0.01
-          : 1);
-  return `${min === -Number.MAX_VALUE ? '' : `min="${min}" max="${max}"`} data-scrub-step="${scrubStep}" title="Drag horizontally to adjust; click to type"`;
 }
 // Presentation scopes reject detached or revision-stale controls without adding model state.
 const repeaterAngleScopes = new WeakMap();
@@ -3158,45 +3131,6 @@ app.addEventListener(
   },
   true,
 );
-function numericControlTarget(input) {
-  const d = input.dataset,
-    payload = { layerId: current().id };
-  let command;
-  if (d.dimension) {
-    command = 'set-document-settings';
-    payload.key = d.dimension;
-  } else if (d.guidePosition) {
-    command = 'set-guide';
-    Object.assign(payload, { guideId: d.guidePosition, key: 'position' });
-  } else if (['gridSize', 'gridAngle'].includes(d.guideSetting)) {
-    command = 'set-guide-setting';
-    payload.key = d.guideSetting;
-  } else if (d.gridOpacity !== undefined) {
-    command = 'set-guide-setting';
-    payload.key = 'gridOpacity';
-  } else if (d.remap) {
-    command = 'edit-remap';
-    Object.assign(payload, {
-      nodeId: d.node,
-      action: 'set',
-      pointId: d.remap,
-      component: d.component,
-      axis: Number(d.axis),
-    });
-  } else if (d.textPathStart) {
-    command = 'set-text-settings';
-    payload.nodeId = d.textPathStart;
-  } else if (
-    d.arrangementGap &&
-    !current().nodes.find((n) => n.id === d.arrangementGap)?.characterArrangement
-  )
-    return { localNumeric: true };
-  else if (d.layoutField || d.batchAxis !== undefined || d.alignSpacing !== undefined)
-    return { localNumeric: true };
-  return command
-    ? { commandTarget: { kind: 'numeric-command', command, payload, initial: Number(input.value) } }
-    : null;
-}
 const remapOutputScopes = new WeakMap();
 let remapSelectionKey = '',
   remapSelectionEpoch = 0;
@@ -3469,1380 +3403,21 @@ app.addEventListener('focusin', (event) => {
   if (input.matches?.('[data-remap-output]')) refreshCleanRemapScope(input);
 });
 // Surface adapters retain their existing Session or staged-draft commit authority.
-// Unmigrated numeric surfaces keep their previous route.
+// Every numeric path resolves through the shared descriptor registry.
 function numericBehaviorBinding(input) {
-  return (
-    alignmentSpacingNumericBinding(input) ||
-    remapOutputNumericBinding(input) ||
-    remapIndividualNumericBinding(input) ||
-    remapBatchNumericBinding(input) ||
-    handlePolarNumericBinding(input) ||
-    pngPpiNumericBinding(input) ||
-    textPathStartNumericBinding(input) ||
-    manualLeadingNumericBinding(input) ||
-    textWrapNumericBinding(input) ||
-    pairKerningNumericBinding(input) ||
-    textSelectionNumericBinding(input) ||
-    layoutGridNumericBinding(input) ||
-    numericCommandBinding(input) ||
-    pointSpacingNumericBinding(input) ||
-    pointOrScalarNumericBinding(input)
-  );
-}
-// Point spacing is a staged local draft; only its existing Set X/Y commands edit the document.
-function pointSpacingNumericBinding(input) {
-  const nodeId = input.dataset.pointSpacing,
-    token = input.dataset.pointSpacingToken;
-  if (!nodeId || !token) return null;
-  const record = pointAlignmentActions.get(nodeId),
-    owner = session,
-    step = input.dataset.scrubStep;
-  if (!record || record.token !== token) return null;
-  let originalInput,
-    priorDraft,
-    stagedRecord,
-    started = false;
-  const valid = (allowComposition = false) => {
-    const n = selectedNode(),
-      state = owner.state;
-    return (
-      owner === session &&
-      owner.activeCompositionId === record.compositionId &&
-      current().id === record.layerId &&
-      sourceEpoch === record.epoch &&
-      state.sessionId === record.envelope.sessionId &&
-      state.expectedRevision === record.envelope.expectedRevision &&
-      pointAlignmentActions.get(nodeId) === record &&
-      input.isConnected &&
-      input.matches('input[type="number"]') &&
-      input.dataset.pointSpacing === nodeId &&
-      input.dataset.pointSpacingToken === token &&
-      input.dataset.scrubStep === step &&
-      (!started || pointSpacingDraft === stagedRecord) &&
-      !input.disabled &&
-      !input.readOnly &&
-      !current().locked &&
-      n?.id === nodeId &&
-      selected === nodeId &&
-      selection.size === 1 &&
-      selection.has(nodeId) &&
-      !artworkTarget &&
-      (allowComposition || !inputComposing(input)) &&
-      !penDraft &&
-      !nameEdit &&
-      !variableAction &&
-      !owner.hasTextComposition &&
-      !owner.hasGesture &&
-      !document.querySelector('dialog[open]') &&
-      JSON.stringify(record.pointIds) === JSON.stringify(selectedPointIds(n)) &&
-      samePointScope(record.scope, pointScopeIdentity(pointPanelSource(n), {}))
-    );
-  };
-  return {
-    mode: 'staged',
-    valid,
-    read() {
-      originalInput = input.value;
-      const value = Number(originalInput);
-      if (!originalInput.trim() || !Number.isFinite(value) || value < 0)
-        throw Error('Expected a nonnegative finite spacing');
-      priorDraft = pointSpacingDraft;
-      stagedRecord = priorDraft;
-      started = true;
-      return [value];
-    },
-    step: () => Number(step),
-    bounds: () => [0, Number.MAX_VALUE],
-    begin() {},
-    preview([value]) {
-      input.value = String(value);
-      stagePointSpacing(input);
-      stagedRecord = pointSpacingDraft;
-    },
-    commit() {},
-    cancel() {
-      if (pointSpacingDraft !== stagedRecord) return;
-      const restore = valid(true);
-      pointSpacingDraft = restore ? priorDraft : null;
-      if (restore)
-        for (const peer of document.querySelectorAll('[data-point-spacing]'))
-          if (peer.dataset.pointSpacing === nodeId && peer.dataset.pointSpacingToken === token)
-            peer.value = originalInput;
-    },
-  };
-}
-function handlePolarNumericBinding(input) {
-  const { handlePolar: component, node: nodeId, point: pointId, handle: key } = input.dataset;
-  if (!['angle', 'length'].includes(component)) return null;
-  const owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    selectedIds = [...selection],
-    pointIds = selectedPointIds(current().nodes.find((n) => n.id === nodeId)),
-    step = input.dataset.scrubStep;
-  let envelope = owner.state,
-    gesture,
-    originalInput,
-    originalVector;
-  const getParameter = () =>
-    current()
-      .nodes.find((n) => n.id === nodeId)
-      ?.points?.find((p) => p.id === pointId)?.[key];
-  const validTarget = () => {
-    const n = current().nodes.find((item) => item.id === nodeId),
-      q = getParameter(),
-      livePointIds = n ? selectedPointIds(n) : [];
-    return (
-      owner === session &&
-      owner.activeCompositionId === compositionId &&
-      current().id === layerId &&
-      sourceEpoch === epoch &&
-      selected === nodeId &&
-      selectedIds.length === selection.size &&
-      selectedIds.every((id) => selection.has(id)) &&
-      pointIds.length === livePointIds.length &&
-      pointIds.every((id) => livePointIds.includes(id)) &&
-      input.isConnected &&
-      input.matches('input[type="number"]') &&
-      input.dataset.scrubStep === step &&
-      !input.disabled &&
-      !input.readOnly &&
-      !current().locked &&
-      !n?.locked &&
-      !n?.bypassed &&
-      ['Curve', 'Multi Path'].includes(n?.type) &&
-      ['handleA', 'handleB'].includes(key) &&
-      q &&
-      !q.locked &&
-      !q.source &&
-      !q.expression &&
-      input.dataset.node === nodeId &&
-      input.dataset.point === pointId &&
-      input.dataset.handle === key &&
-      input.dataset.handlePolar === component &&
-      !inputComposing(input) &&
-      !penDraft &&
-      !nameEdit &&
-      !variableAction &&
-      !owner.hasTextComposition &&
-      !document.querySelector('dialog[open]') &&
-      (!owner.hasGesture || !!gesture) &&
-      (component !== 'angle' || handlePolar(q.value).length > 0)
-    );
-  };
-  const sameRevision = () =>
-    !envelope ||
-    (owner.state.sessionId === envelope.sessionId &&
-      owner.state.expectedRevision === envelope.expectedRevision);
-  return {
-    mode: 'live',
-    valid: () => validTarget() && sameRevision(),
-    canHandoff(source) {
-      return (
-        validTarget() &&
-        sameRevision() &&
-        !gesture &&
-        source !== input &&
-        source.isConnected &&
-        !source.disabled &&
-        !source.readOnly &&
-        source.dataset.handlePolar &&
-        source.dataset.node === nodeId &&
-        ['handleA', 'handleB'].includes(source.dataset.handle) &&
-        source.value !== source.defaultValue &&
-        !inputComposing(input) &&
-        !owner.hasTextComposition
-      );
-    },
-    acceptHandoff() {
-      if (validTarget() && !gesture) envelope = owner.state;
-    },
-    read() {
-      originalInput = input.value;
-      if (!originalInput.trim() || !Number.isFinite(Number(originalInput)))
-        throw Error('Expected a finite number');
-      if (input.value !== input.defaultValue) {
-        const expected = polarHandleValue(getParameter().value, component, Number(input.value));
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        if (!expected.every((v, i) => getParameter()?.value[i] === v))
-          throw Error('Number change cancelled');
-      }
-      envelope = owner.state;
-      originalVector = [...getParameter().value];
-      return [handlePolar(originalVector)[component]];
-    },
-    step: () => Number(input.dataset.scrubStep),
-    bounds: () => [component === 'length' ? 0 : -Number.MAX_VALUE, Number.MAX_VALUE],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: {
-          target: { kind: 'curve-point', layerId, nodeId, pointId, key },
-        },
-      });
-    },
-    preview([value]) {
-      const vector = polarHandleValue(originalVector, component, value);
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: {
-          ...gesture,
-          update: { delta: vector.map((v, i) => v - originalVector[i]) },
-        },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      input.value = String(value);
-      updateCanvas();
-    },
-    commit() {
-      owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture });
-    },
-    cancel() {
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (validTarget() && sameRevision()) input.value = originalInput;
-    },
-  };
-}
-function layoutGridNumericBinding(input) {
-  const key = input.dataset.layoutField;
-  if (!['columns', 'rows', 'marginX', 'marginY', 'gutterX', 'gutterY'].includes(key)) return null;
-  const owner = session,
-    envelope = owner.state,
-    compositionId = owner.activeCompositionId,
-    epoch = sourceEpoch,
-    layerId = current().id,
-    bounds = [Number(input.min), Number(input.max)],
-    step = input.dataset.scrubStep;
-  let expectedDraft = layoutDraft,
-    priorDraft,
-    originalInput;
-  const sameOwner = () =>
-    owner === session &&
-    owner.state.sessionId === envelope.sessionId &&
-    owner.activeCompositionId === compositionId &&
-    sourceEpoch === epoch &&
-    current().id === layerId;
-  const sameContext = () =>
-    sameOwner() &&
-    layoutOpen &&
-    input.isConnected &&
-    input.dataset.layoutField === key &&
-    input.dataset.scrubStep === step &&
-    Number(input.min) === bounds[0] &&
-    Number(input.max) === bounds[1] &&
-    !input.disabled &&
-    !input.readOnly &&
-    !inputComposing(input);
-  return {
-    mode: 'staged',
-    valid: () =>
-      sameContext() &&
-      owner.state.expectedRevision === envelope.expectedRevision &&
-      layoutDraft === expectedDraft,
-    read() {
-      originalInput = input.value;
-      const value = Number(originalInput);
-      if (
-        !originalInput.trim() ||
-        !Number.isFinite(value) ||
-        value < bounds[0] ||
-        value > bounds[1] ||
-        (['columns', 'rows'].includes(key) && !Number.isInteger(value))
-      )
-        throw Error('Enter a valid layout value before dragging');
-      if (value !== layoutConfig()[key]) {
-        layoutDraft = { ...layoutConfig(), [key]: value };
-        expectedDraft = layoutDraft;
-      }
-      priorDraft = layoutDraft;
-      return [value];
-    },
-    step: () => Number(step),
-    bounds: () => bounds,
-    normalizeValues(values, { baseline: [baseline], requestedDelta }) {
-      if (requestedDelta === 0) return [baseline];
-      if (requestedDelta <= bounds[0] - baseline) return [bounds[0]];
-      if (requestedDelta >= bounds[1] - baseline) return [bounds[1]];
-      return values;
-    },
-    begin() {},
-    preview([value]) {
-      layoutDraft = { ...layoutConfig(), [key]: value };
-      expectedDraft = layoutDraft;
-      input.value = String(value);
-      updateCanvas();
-    },
-    commit() {},
-    cancel() {
-      if (sameOwner() && layoutDraft === expectedDraft) {
-        layoutDraft = priorDraft;
-        expectedDraft = priorDraft;
-        if (input.isConnected) input.value = originalInput;
-        updateCanvas();
-      }
-    },
-  };
-}
-function pngPpiNumericBinding(input) {
-  if (input.id !== 'png-ppi') return null;
-  const owner = session,
-    envelope = owner.state,
-    compositionId = owner.activeCompositionId,
-    epoch = sourceEpoch,
-    settingsRevision = pngSettingsRevision,
-    step = input.dataset.scrubStep;
-  let original, originalInput, originalPreset;
-  const ownsSettings = () => settingsRevision === pngSettingsRevision && pngExportMode === 'ppi';
-  return {
-    // Export settings are local UI state; no Session gesture or document Undo.
-    mode: 'staged',
-    valid: () =>
-      ownsSettings() &&
-      owner === session &&
-      owner.state.sessionId === envelope.sessionId &&
-      owner.state.expectedRevision === envelope.expectedRevision &&
-      owner.activeCompositionId === compositionId &&
-      sourceEpoch === epoch &&
-      input === app.querySelector('#png-ppi') &&
-      input.isConnected &&
-      !input.disabled &&
-      !input.readOnly &&
-      input.dataset.scrubStep === step &&
-      !inputComposing(input) &&
-      !owner.hasGesture &&
-      !owner.hasTextComposition &&
-      !document.querySelector('dialog[open]') &&
-      !!input.closest('[data-output-settings]') &&
-      !input.closest('details:not([open])'),
-    read() {
-      original = pngPpi;
-      originalInput = input.value;
-      originalPreset = selectedPngExportPreset;
-      pngDimensions(history.doc, { mode: 'ppi', ppi: original });
-      if (!originalInput.trim() || Number(originalInput) !== original)
-        throw Error('Expected a valid PNG PPI');
-      return [original];
-    },
-    step: () => Number(step),
-    // Positive PPI and document-dependent size limits remain raster.js's authority.
-    bounds: () => [0, Number.MAX_VALUE],
-    begin() {},
-    preview([value]) {
-      pngDimensions(history.doc, { mode: 'ppi', ppi: value });
-      pngPpi = value;
-      clearExportPresetSelection('png');
-      input.value = value === original ? originalInput : String(value);
-      updatePngExportPreview();
-    },
-    commit() {
-      pngSettingsRevision++;
-    },
-    cancel() {
-      // A newer typed value, mode or preset owns its settings; never roll it back.
-      if (!ownsSettings()) return;
-      pngPpi = original;
-      selectedPngExportPreset = originalPreset;
-      const currentInput = app.querySelector('#png-ppi'),
-        preset = app.querySelector('#png-export-preset');
-      if (currentInput) currentInput.value = originalInput;
-      if (preset) preset.value = originalPreset || '';
-      updatePngExportPreview();
-    },
-  };
-}
-function invalidatePngNumericScrub() {
-  if (drag?.capture?.id === 'png-ppi' && drag.behavior) cancelInteraction(false);
-  pngSettingsRevision++;
-}
-// Type on Path retains the existing numeric-command Session owner and path validator.
-function textPathStartNumericBinding(input) {
-  const nodeId = input.dataset.textPathStart;
-  if (!nodeId) return null;
-  const owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    selectedIds = [...selection],
-    originalNode = current().nodes.find((n) => n.id === nodeId);
-  if (
-    originalNode?.type !== 'Text' ||
-    !originalNode.pathAttachment ||
-    originalNode.osFont ||
-    originalNode.variation ||
-    history.doc.fontAssets?.[originalNode.font]?.kind === 'variable-glyf-v1'
-  )
-    return null;
-  const sourceText = originalNode.text,
-    font = originalNode.font,
-    alignment = originalNode.alignment,
-    { nodeId: pathId, contourId, startMode, reversed } = originalNode.pathAttachment,
-    units = [input.dataset.scrubStep, input.min, input.max];
-  let envelope = owner.state,
-    gesture = null,
-    originalInput,
-    previewInput;
-  const state = () => current().nodes.find((n) => n.id === nodeId);
-  const valid = () => {
-    const n = state(),
-      path = n?.pathAttachment;
-    return (
-      owner === session &&
-      owner.activeCompositionId === compositionId &&
-      current().id === layerId &&
-      sourceEpoch === epoch &&
-      owner.state.sessionId === envelope.sessionId &&
-      owner.state.expectedRevision === envelope.expectedRevision &&
-      input.isConnected &&
-      input.matches('input[type="number"]') &&
-      input.dataset.textPathStart === nodeId &&
-      input.dataset.scrubStep === units[0] &&
-      input.min === units[1] &&
-      input.max === units[2] &&
-      !input.disabled &&
-      !input.readOnly &&
-      !current().locked &&
-      !inputComposing(input) &&
-      !penDraft &&
-      !nameEdit &&
-      !variableAction &&
-      !owner.hasTextComposition &&
-      !document.querySelector('dialog[open]') &&
-      (!owner.hasGesture || !!gesture) &&
-      selected === nodeId &&
-      selectedIds.length === selection.size &&
-      selectedIds.every((id) => selection.has(id)) &&
-      n?.type === 'Text' &&
-      n.text === sourceText &&
-      n.font === font &&
-      n.alignment === alignment &&
-      !n.osFont &&
-      !n.variation &&
-      history.doc.fontAssets?.[n.font]?.kind !== 'variable-glyf-v1' &&
-      path?.nodeId === pathId &&
-      path.contourId === contourId &&
-      path.startMode === startMode &&
-      path.reversed === reversed
-    );
-  };
-  const onInput = () => {
-    if (drag?.capture !== input || !drag.behavior) return;
-    const typed = input.value;
-    cancelInteraction(false);
-    if (input.isConnected && input.dataset.textPathStart === nodeId) input.value = typed;
-    updateCanvas(true);
-  };
-  return {
-    mode: 'live',
-    valid,
-    read() {
-      originalInput = input.value;
-      if (input.value !== input.defaultValue) {
-        const expected = Number(originalInput);
-        if (!originalInput.trim() || !Number.isFinite(expected))
-          throw Error('Expected a finite number');
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        if (state()?.pathAttachment?.start !== expected) throw Error('Number change cancelled');
-        settleNumericControl(input, true);
-      }
-      envelope = owner.state;
-      return [state().pathAttachment.start];
-    },
-    step: () => Number(units[0]),
-    bounds: () => [Number(units[1] || -Number.MAX_VALUE), Number(units[2] || Number.MAX_VALUE)],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: {
-          target: {
-            kind: 'numeric-command',
-            command: 'set-text-settings',
-            payload: { layerId, nodeId },
-            initial: state().pathAttachment.start,
-          },
-        },
-      });
-      input.addEventListener('input', onInput);
-    },
-    preview([value]) {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: { ...gesture, update: { value } },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      input.value = String(value);
-      previewInput = input.value;
-      updateCanvas();
-    },
-    commit() {
-      input.removeEventListener('input', onInput);
-      settleNumericControl(
-        input,
-        owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture }),
-      );
-    },
-    cancel() {
-      input.removeEventListener('input', onInput);
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (
-        input.isConnected &&
-        input.dataset.textPathStart === nodeId &&
-        input.value === previewInput
-      )
-        input.value = originalInput;
-    },
-  };
-}
-function manualLeadingNumericBinding(input) {
-  return nodeTextNumericBinding(input, 'leading');
-}
-function textWrapNumericBinding(input) {
-  return nodeTextNumericBinding(input, 'wrap');
-}
-function nodeTextNumericBinding(input, textKind) {
-  const attribute = textKind === 'leading' ? 'textLeadingValue' : 'textWrapWidth',
-    nodeId = input.dataset[attribute];
-  if (!nodeId) return null;
-  const owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    originalNode = current().nodes.find((n) => n.id === nodeId);
-  if (
-    originalNode?.type !== 'Text' ||
-    (textKind === 'leading' ? originalNode.leading?.mode !== 'manual' : !originalNode.textWrap) ||
-    originalNode.variation ||
-    history.doc.fontAssets?.[originalNode.font]?.kind === 'variable-glyf-v1'
-  )
-    return null;
-  const sourceText = originalNode.text,
-    font = originalNode.font,
-    writingMode = originalNode.writingMode,
-    wrapAxis =
-      originalNode.textWrap &&
-      (Object.hasOwn(originalNode.textWrap, 'height') ? 'height' : 'width'),
-    wrapPolicy = originalNode.textWrap?.policy,
-    units = [input.dataset.scrubStep, input.min, input.max];
-  let envelope = owner.state,
-    gesture = null,
-    originalInput,
-    previewInput;
-  const onInput = () => {
-    if (drag?.capture !== input || !drag.behavior) return;
-    const typed = input.value;
-    cancelInteraction(false);
-    if (input.isConnected && input.dataset[attribute] === nodeId) input.value = typed;
-    updateCanvas(true);
-  };
-  const state = () => textNumericState({ textKind, nodeId, started: true, sourceText });
-  const valid = () => {
-    const n = current().nodes.find((entry) => entry.id === nodeId);
-    return (
-      owner === session &&
-      owner.activeCompositionId === compositionId &&
-      current().id === layerId &&
-      sourceEpoch === epoch &&
-      owner.state.sessionId === envelope.sessionId &&
-      owner.state.expectedRevision === envelope.expectedRevision &&
-      input.isConnected &&
-      input.matches('input[type="number"]') &&
-      input.dataset[attribute] === nodeId &&
-      input.dataset.scrubStep === units[0] &&
-      input.min === units[1] &&
-      input.max === units[2] &&
-      !input.disabled &&
-      !input.readOnly &&
-      !current().locked &&
-      !inputComposing(input) &&
-      !penDraft &&
-      !nameEdit &&
-      !variableAction &&
-      !owner.hasTextComposition &&
-      !document.querySelector('dialog[open]') &&
-      (!owner.hasGesture || !!gesture) &&
-      selected === nodeId &&
-      n?.font === font &&
-      (textKind !== 'wrap' ||
-        (n?.writingMode === writingMode &&
-          (Object.hasOwn(n?.textWrap || {}, 'height') ? 'height' : 'width') === wrapAxis &&
-          n?.textWrap?.policy === wrapPolicy)) &&
-      !n?.variation &&
-      history.doc.fontAssets?.[n?.font]?.kind !== 'variable-glyf-v1' &&
-      !!state()
-    );
-  };
-  return {
-    mode: 'live',
-    valid,
-    read() {
-      originalInput = input.value;
-      if (input.value !== input.defaultValue) {
-        const expected = Number(originalInput);
-        if (!originalInput.trim() || !Number.isFinite(expected))
-          throw Error('Expected a finite number');
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        const committed = state();
-        if (!committed || committed.values[0] !== expected) throw Error('Number change cancelled');
-        settleNumericControl(input, true);
-      }
-      envelope = owner.state;
-      const baseline = state();
-      if (!baseline) throw Error('Number change cancelled');
-      return baseline.values;
-    },
-    step: () => Number(units[0]),
-    bounds: () => [Number(units[1]), Number(units[2])],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: { target: { kind: 'text-values', layerId, nodeId, textKind } },
-      });
-      input.addEventListener('input', onInput);
-    },
-    preview(values) {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: { ...gesture, update: { values } },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      input.value = mixedNumericDisplay(values);
-      previewInput = input.value;
-      updateCanvas();
-    },
-    commit() {
-      input.removeEventListener('input', onInput);
-      settleNumericControl(
-        input,
-        owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture }),
-      );
-    },
-    cancel() {
-      input.removeEventListener('input', onInput);
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (input.isConnected && input.dataset[attribute] === nodeId && input.value === previewInput)
-        input.value = originalInput;
-    },
-  };
-}
-function pairKerningNumericBinding(input) {
-  if (input.dataset.characterKerning === undefined) return null;
-  const target = textNumericTarget(input);
-  if (!target || target.textKind !== 'kerning') return null;
-  const owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    nodeId = target.nodeId,
-    sourceText = target.targetText,
-    route = characterEdit.route,
-    ids = [...target.ids],
-    key = target.pairKey,
-    originalNode = current().nodes.find((n) => n.id === nodeId),
-    context = characterContext(),
-    pair = pairContext(context),
-    units = [input.dataset.scrubStep, input.min, input.max];
-  if (
-    originalNode?.osFont ||
-    originalNode?.variation ||
-    history.doc.fontAssets?.[originalNode?.font]?.kind === 'variable-glyf-v1' ||
-    pair?.rows.some((row) => history.doc.fontAssets?.[row.font]?.kind === 'variable-glyf-v1')
-  )
-    return null;
-  let envelope = owner.state,
-    gesture = null,
-    originalInput,
-    originalManual,
-    originalValue,
-    previewInput;
-  const sameControl = () =>
-    input.isConnected &&
-    input.dataset.kerningNode === nodeId &&
-    input.dataset.characterKerning === key &&
-    input.dataset.kerningText === JSON.stringify(sourceText);
-  const state = () => textNumericState({ ...target, started: true, sourceText });
-  const valid = () =>
-    owner === session &&
-    owner.activeCompositionId === compositionId &&
-    current().id === layerId &&
-    sourceEpoch === epoch &&
-    owner.state.sessionId === envelope.sessionId &&
-    owner.state.expectedRevision === envelope.expectedRevision &&
-    sameControl() &&
-    input.matches('input[type="number"]') &&
-    !input.disabled &&
-    !input.readOnly &&
-    input.dataset.scrubStep === units[0] &&
-    input.min === units[1] &&
-    input.max === units[2] &&
-    !current().locked &&
-    !inputComposing(input) &&
-    !penDraft &&
-    !nameEdit &&
-    !variableAction &&
-    !owner.hasTextComposition &&
-    !document.querySelector('dialog[open]') &&
-    (!owner.hasGesture || !!gesture) &&
-    selected === nodeId &&
-    characterEdit?.node === nodeId &&
-    characterEdit?.layer === layerId &&
-    characterEdit.route === route &&
-    !current().nodes.find((n) => n.id === nodeId)?.osFont &&
-    !current().nodes.find((n) => n.id === nodeId)?.variation &&
-    history.doc.fontAssets?.[current().nodes.find((n) => n.id === nodeId)?.font]?.kind !==
-      'variable-glyf-v1' &&
-    characterEdit.selected.size === ids.length &&
-    ids.every((id) => characterEdit.selected.has(id)) &&
-    !!state();
-  const onInput = () => {
-    if (drag?.capture !== input || !drag.behavior) return;
-    const typed = input.value;
-    cancelInteraction(false);
-    if (sameControl()) input.value = typed;
-    updateCanvas(true);
-  };
-  return {
-    mode: 'live',
-    valid,
-    read() {
-      originalInput = input.value;
-      if (input.value !== input.defaultValue) {
-        const expected = Number(originalInput);
-        if (!originalInput.trim() || !Number.isFinite(expected))
-          throw Error('Expected a finite number');
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        const committed = state();
-        if (!committed?.manual || committed.values[0] !== expected)
-          throw Error('Number change cancelled');
-        settleNumericControl(input, true);
-      }
-      envelope = owner.state;
-      const baseline = state();
-      if (!baseline) throw Error('Number change cancelled');
-      originalManual = baseline.manual;
-      originalValue = baseline.values[0];
-      return baseline.values;
-    },
-    step: () => Number(units[0]),
-    bounds: () => [Number(units[1]), Number(units[2])],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: {
-          target: { kind: 'text-values', layerId, nodeId, textKind: 'kerning', ids, pairKey: key },
-        },
-      });
-      input.addEventListener('input', onInput);
-    },
-    preview(values) {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: { ...gesture, update: { values } },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      input.value = !originalManual && values[0] === originalValue ? '' : String(values[0]);
-      previewInput = input.value;
-      updateCanvas();
-    },
-    commit() {
-      input.removeEventListener('input', onInput);
-      settleNumericControl(
-        input,
-        owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture }),
-      );
-    },
-    cancel() {
-      input.removeEventListener('input', onInput);
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (sameControl() && input.value === previewInput) input.value = originalInput;
-    },
-  };
+  return numericRegistry.binding(input);
 }
 function textSelectionNumericBinding(input) {
-  const data = input.dataset,
-    style = data.characterStyle,
-    transform = data.characterTransform,
-    axis = data.characterAxis;
-  if (
-    !(
-      ['size', 'width', 'height', 'tracking', 'baselineShift'].includes(style) ||
-      ['rotation', 'scale'].includes(transform) ||
-      ['0', '1'].includes(axis)
-    )
-  )
-    return null;
-  const target = textNumericTarget(input);
-  if (!target || !['offset', 'transform', 'style'].includes(target.textKind)) return null;
-  const owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    sourceText = current().nodes.find((n) => n.id === target.nodeId)?.text,
-    route = characterEdit.route,
-    ids = [...target.ids],
-    factor = target.factor,
-    units = { step: input.dataset.scrubStep, min: input.min, max: input.max };
-  let envelope = owner.state,
-    gesture = null,
-    originalInput;
-  const state = () => textNumericState({ ...target, started: true, sourceText });
-  const sameTarget = () => {
-    if (
-      owner !== session ||
-      owner.activeCompositionId !== compositionId ||
-      current().id !== layerId ||
-      sourceEpoch !== epoch ||
-      owner.state.sessionId !== envelope.sessionId ||
-      owner.state.expectedRevision !== envelope.expectedRevision ||
-      !input.isConnected ||
-      input.disabled ||
-      input.readOnly ||
-      current().locked ||
-      inputComposing(input) ||
-      penDraft ||
-      nameEdit ||
-      variableAction ||
-      owner.hasTextComposition ||
-      document.querySelector('dialog[open]') ||
-      (owner.hasGesture && !gesture) ||
-      input.dataset.characterStyle !== style ||
-      input.dataset.characterTransform !== transform ||
-      input.dataset.characterAxis !== axis ||
-      input.dataset.scrubStep !== units.step ||
-      input.min !== units.min ||
-      input.max !== units.max ||
-      selected !== target.nodeId ||
-      characterEdit?.node !== target.nodeId ||
-      characterEdit?.layer !== layerId ||
-      characterEdit.route !== route ||
-      characterEdit.selected.size !== ids.length ||
-      !ids.every((id) => characterEdit.selected.has(id))
-    )
-      return false;
-    return !!state() && characterEdit.route === route;
-  };
-  return {
-    mode: 'live',
-    valid: sameTarget,
-    read() {
-      originalInput = input.value;
-      if (input.value !== input.defaultValue) {
-        const expected = Number(originalInput);
-        if (!originalInput.trim() || !Number.isFinite(expected))
-          throw Error('Expected a finite number');
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        const committed = state();
-        // Both sides are displayed units: width/height percentages, not saved multipliers.
-        if (
-          !committed ||
-          !committed.values.every(
-            (value) => Math.abs(value - expected) <= 1e-12 * Math.max(1, Math.abs(expected)),
-          )
-        )
-          throw Error('Number change cancelled');
-        settleNumericControl(input, true);
-      }
-      envelope = owner.state;
-      const baseline = state();
-      if (!baseline) throw Error('Number change cancelled');
-      return baseline.values;
-    },
-    step: () => Number(units.step),
-    bounds: () => [Number(units.min), Number(units.max)],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: {
-          target: {
-            kind: 'text-values',
-            layerId,
-            nodeId: target.nodeId,
-            textKind: target.textKind,
-            ids,
-            key: target.key,
-            axis: target.axis,
-          },
-        },
-      });
-    },
-    preview(values) {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: { ...gesture, update: { values: values.map((value) => value / factor) } },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      input.value = mixedNumericDisplay(values);
-      updateCanvas();
-    },
-    commit() {
-      settleNumericControl(
-        input,
-        owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture }),
-      );
-    },
-    cancel() {
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (sameTarget()) input.value = originalInput;
-    },
-  };
+  return numericRegistry.bindingNamed('textSelection', input);
+}
+function manualLeadingNumericBinding(input) {
+  return numericRegistry.bindingNamed('manualLeading', input);
+}
+function textWrapNumericBinding(input) {
+  return numericRegistry.bindingNamed('textWrap', input);
 }
 function numericCommandBinding(input) {
-  const data = input.dataset,
-    dimension = data.dimension,
-    guideId = data.guidePosition,
-    setting = data.guideSetting,
-    opacity = data.gridOpacity !== undefined,
-    opacityAttribute = data.gridOpacity,
-    opacityUnits = opacity ? [input.dataset.scrubStep, input.min, input.max] : null;
-  if (!dimension && !guideId && !opacity && !['gridSize', 'gridAngle'].includes(setting))
-    return null;
-  const target = numericControlTarget(input).commandTarget,
-    owner = session,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    unit = dimension ? data.dimensionUnit || 'px' : null,
-    guideAxis = guideId
-      ? guideSettings(history.doc).guides.find((g) => g.id === guideId)?.axis
-      : null;
-  let envelope = opacity ? owner.state : null,
-    gesture = null,
-    originalInput,
-    originalCanonical,
-    originalDisplay;
-  const canonical = () =>
-    dimension
-      ? history.doc[dimension]
-      : guideId
-        ? guideSettings(history.doc).guides.find((g) => g.id === guideId)?.position
-        : guideSettings(history.doc)[opacity ? 'gridOpacity' : setting];
-  const sameTarget = () => {
-    if (
-      input.dataset.dimension !== dimension ||
-      input.dataset.guidePosition !== guideId ||
-      input.dataset.guideSetting !== setting ||
-      input.dataset.gridOpacity !== opacityAttribute ||
-      (opacity &&
-        (!input.matches('input[type="number"]') ||
-          input.dataset.scrubStep !== opacityUnits[0] ||
-          input.min !== opacityUnits[1] ||
-          input.max !== opacityUnits[2]))
-    )
-      return false;
-    if (
-      owner !== session ||
-      owner.activeCompositionId !== compositionId ||
-      current().id !== layerId ||
-      sourceEpoch !== epoch ||
-      !input.isConnected ||
-      input.disabled ||
-      input.readOnly ||
-      current().locked ||
-      inputComposing(input) ||
-      penDraft ||
-      nameEdit ||
-      variableAction ||
-      owner.hasTextComposition ||
-      document.querySelector('dialog[open]') ||
-      (owner.hasGesture && !gesture)
-    )
-      return false;
-    if (dimension && (artboardUnit !== unit || input.dataset.dimensionUnit !== unit)) return false;
-    if (guideId) {
-      const settings = guideSettings(history.doc),
-        guide = settings.guides.find((g) => g.id === guideId);
-      if (!guide || guide.axis !== guideAxis || settings.locked || guide.locked) return false;
-    }
-    return Number.isFinite(canonical());
-  };
-  const sameRevision = () =>
-    !envelope ||
-    (owner.state.sessionId === envelope.sessionId &&
-      owner.state.expectedRevision === envelope.expectedRevision);
-  return {
-    mode: 'live',
-    valid: () => sameTarget() && sameRevision(),
-    ...(opacity
-      ? {
-          normalizeValues(values, { baseline: [baseline], bounds: [min, max], requestedDelta }) {
-            if (requestedDelta === 0) return [baseline];
-            if (requestedDelta <= min - baseline) return [min];
-            if (requestedDelta >= max - baseline) return [max];
-            return values;
-          },
-        }
-      : {}),
-    read() {
-      originalInput = input.value;
-      if (!originalInput.trim() || !Number.isFinite(Number(originalInput)))
-        throw Error('Expected a finite number');
-      if (input.value !== input.defaultValue) {
-        const expected = dimension
-          ? displayLengthToDocumentUnits(input.value, unit)
-          : Number(input.value) / (opacity ? 100 : 1);
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        if (canonical() !== expected) throw Error('Number change cancelled');
-      }
-      envelope = owner.state;
-      originalCanonical = canonical();
-      originalDisplay = dimension
-        ? documentUnitsToDisplayLength(originalCanonical, unit)
-        : originalCanonical * (opacity ? 100 : 1);
-      return [originalDisplay];
-    },
-    step: () => Number(input.dataset.scrubStep),
-    bounds: () => [Number(input.min || -Number.MAX_VALUE), Number(input.max || Number.MAX_VALUE)],
-    begin() {
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'begin-gesture',
-        payload: {
-          target: { ...target, initial: originalCanonical },
-        },
-      });
-    },
-    preview([value]) {
-      // Preserve the exact canonical snapshot; display formatting never supplies the baseline.
-      const next = dimension
-        ? originalCanonical + displayLengthToDocumentUnits(value - originalDisplay, unit)
-        : opacity
-          ? value === originalDisplay
-            ? originalCanonical
-            : value / 100
-          : value;
-      gesture = owner.dispatch({
-        ...owner.state,
-        type: 'update-gesture',
-        payload: { ...gesture, update: { value: next } },
-      });
-      drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-      drag.commandTarget = target;
-      if (opacity) previewGridOpacity(next, String(value));
-      input.value = String(value);
-      if (dimension) fitCanvas();
-      updateCanvas();
-    },
-    commit() {
-      if (opacity) gridOpacityDraft = null;
-      settleNumericControl(
-        input,
-        owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture }),
-      );
-    },
-    cancel() {
-      if (gesture)
-        owner.dispatch({
-          ...owner.state,
-          type: 'cancel-gesture',
-          payload: { gestureId: gesture.gestureId },
-        });
-      if (opacity) cancelGridOpacity();
-      if (sameTarget() && sameRevision()) input.value = originalInput;
-    },
-  };
-}
-function pointOrScalarNumericBinding(input) {
-  const field = input.closest('.field[data-node]'),
-    pointDelta = input.dataset.pointDeltaAxis !== undefined,
-    nodeId = pointDelta ? input.dataset.node : field?.dataset.node,
-    n = current().nodes.find((node) => node.id === nodeId),
-    axis = Number(input.dataset.pointDeltaAxis),
-    key = field?.dataset.key;
-  if (
-    pointDelta
-      ? !['Curve', 'Multi Path'].includes(n?.type) || ![0, 1].includes(axis)
-      : n?.type !== 'Circle' || key !== 'radius' || !input.matches('[data-value]')
-  )
-    return null;
-  const owner = session,
-    compositionId = session.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    selectedIds = [...selection],
-    pointIds = pointDelta ? selectedPointIds(n) : null;
-  if (pointDelta && !pointIds.length) return null;
-  let envelope = null,
-    gesture = null,
-    originalInput,
-    priorDraft,
-    priorValues,
-    stagedRecord;
-  const sameTarget = () => {
-    const live = current().nodes.find((node) => node.id === nodeId);
-    if (
-      owner !== session ||
-      compositionId !== session.activeCompositionId ||
-      layerId !== current().id ||
-      epoch !== sourceEpoch ||
-      selected !== nodeId ||
-      inputComposing(input) ||
-      penDraft ||
-      nameEdit ||
-      document.querySelector('dialog[open]') ||
-      variableAction ||
-      owner.hasTextComposition ||
-      (owner.hasGesture && !gesture) ||
-      selectedIds.length !== selection.size ||
-      !selectedIds.every((id) => selection.has(id)) ||
-      !selection.has(nodeId) ||
-      !input.isConnected ||
-      !input.matches('input[type="number"]') ||
-      input.disabled ||
-      input.readOnly ||
-      current().locked ||
-      !live ||
-      live.locked ||
-      live.bypassed
-    )
-      return false;
-    if (pointDelta) {
-      const ids = selectedPointIds(live),
-        points = new Map(live.points.map((p) => [p.id, p]));
-      return (
-        ids.length === pointIds.length &&
-        ids.every((id) => pointIds.includes(id)) &&
-        ids.every((id) => {
-          const q = points.get(id)?.position;
-          return q && !q.locked && !q.source && !q.expression;
-        })
-      );
-    }
-    const q = live.params[key];
-    return q?.type === 'Scalar' && !q.locked && !q.source && !q.expression;
-  };
-  const sameRevision = (state = envelope) =>
-    !state ||
-    (state.sessionId === owner.state.sessionId &&
-      state.expectedRevision === owner.state.expectedRevision);
-  return {
-    mode: pointDelta ? 'staged' : 'live',
-    valid: () =>
-      sameTarget() &&
-      sameRevision() &&
-      (!pointDelta ||
-        !pointDeltaDraft ||
-        (pointDeltaMatches(nodeId, pointIds) && sameRevision(pointDeltaDraft.envelope))),
-    read() {
-      originalInput = input.value;
-      if (!input.value.trim() || !Number.isFinite(Number(input.value)))
-        throw Error('Expected a finite number');
-      if (!pointDelta && input.value !== input.defaultValue) {
-        const expected = Number(input.value);
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        if (current().nodes.find((node) => node.id === nodeId)?.params[key].value !== expected)
-          throw Error('Number change cancelled');
-      }
-      envelope = owner.state;
-      if (pointDelta) {
-        priorDraft = pointDeltaDraft ? structuredClone(pointDeltaDraft) : null;
-        priorValues = priorDraft ? [...priorDraft.values] : ['0', '0'];
-        priorValues[axis] = originalInput;
-        stagedRecord = pointDeltaDraft;
-        return [Number(input.value)];
-      }
-      return [current().nodes.find((node) => node.id === nodeId).params[key].value];
-    },
-    step: () => Number(input.dataset.scrubStep),
-    bounds: () =>
-      pointDelta
-        ? [-Number.MAX_VALUE, Number.MAX_VALUE]
-        : numericLimits(
-            current().nodes.find((node) => node.id === nodeId),
-            key,
-          ),
-    begin() {
-      if (!pointDelta) {
-        gesture = owner.dispatch({
-          ...owner.state,
-          type: 'begin-gesture',
-          payload: { target: { kind: 'parameter', layerId, nodeId, key } },
-        });
-      }
-    },
-    preview([value]) {
-      if (pointDelta) {
-        input.value = String(value);
-        stagePointDelta(input);
-        stagedRecord = pointDeltaDraft;
-      } else {
-        gesture = owner.dispatch({
-          ...owner.state,
-          type: 'update-gesture',
-          payload: { ...gesture, update: { value } },
-        });
-        drag.preview = owner.previewSnapshot(gesture.gestureId).document;
-        input.value = String(value);
-        updateCanvas();
-      }
-    },
-    commit() {
-      if (!pointDelta) owner.dispatch({ ...owner.state, type: 'commit-gesture', payload: gesture });
-    },
-    cancel() {
-      if (pointDelta) {
-        if (pointDeltaDraft !== stagedRecord) return;
-        if (sameTarget() && sameRevision()) {
-          pointDeltaDraft = priorDraft;
-          for (const peer of document.querySelectorAll('[data-point-delta-axis]'))
-            if (peer.dataset.node === nodeId)
-              peer.value = priorValues[Number(peer.dataset.pointDeltaAxis)];
-        } else cancelPointDelta();
-      } else {
-        if (gesture)
-          owner.dispatch({
-            ...owner.state,
-            type: 'cancel-gesture',
-            payload: { gestureId: gesture.gestureId },
-          });
-        if (sameTarget() && sameRevision()) input.value = originalInput;
-      }
-    },
-  };
-}
-// Artwork gap is a local preference, not a document or history gesture.
-function alignmentSpacingNumericBinding(input) {
-  if (input.dataset.alignSpacing === undefined) return null;
-  const owner = session,
-    envelope = owner.state,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    selectedIds = [...selection],
-    artworkIds = [...artworkSelection],
-    target = artworkTarget,
-    reference = alignmentPreferences.reference,
-    units = [input.dataset.scrubStep, input.min, input.max];
-  let originalInput,
-    originalValue,
-    originalStorage,
-    lastInput,
-    lastValue,
-    started = false;
-  const sameTarget = () =>
-    owner === session &&
-    owner.activeCompositionId === compositionId &&
-    owner.state.sessionId === envelope.sessionId &&
-    owner.state.expectedRevision === envelope.expectedRevision &&
-    current().id === layerId &&
-    sourceEpoch === epoch &&
-    selectedIds.length === selection.size &&
-    selectedIds.every((id) => selection.has(id)) &&
-    artworkIds.length === artworkSelection.size &&
-    artworkIds.every((id) => artworkSelection.has(id)) &&
-    artworkTarget === target &&
-    alignmentPreferences.reference === reference &&
-    input.isConnected &&
-    input.matches('input[type="number"][data-align-spacing]') &&
-    input.dataset.scrubStep === units[0] &&
-    input.min === units[1] &&
-    input.max === units[2] &&
-    !input.disabled &&
-    !input.readOnly &&
-    !inputComposing(input) &&
-    !penDraft &&
-    !nameEdit &&
-    !variableAction &&
-    !owner.hasTextComposition &&
-    !owner.hasGesture &&
-    !document.querySelector('dialog[open]');
-  const onInput = () => {
-    if (drag?.capture === input && drag.behavior) cancelInteraction(false);
-  };
-  return {
-    mode: 'staged',
-    valid: () =>
-      sameTarget() &&
-      (!started || (input.value === lastInput && alignmentPreferences.spacing === lastValue)),
-    read() {
-      originalInput = input.value;
-      originalValue = alignmentPreferences.spacing;
-      if (
-        input.validity.badInput ||
-        (originalInput.trim() &&
-          (!Number.isFinite(Number(originalInput)) || Number(originalInput) !== originalValue))
-      )
-        throw Error('Invalid spacing');
-      try {
-        originalStorage = localStorage.getItem(ALIGN_PREFERENCES_KEY);
-      } catch {
-        originalStorage = undefined;
-      }
-      lastInput = originalInput;
-      lastValue = originalValue;
-      started = true;
-      return [originalValue ?? 0];
-    },
-    step: () => Number(units[0]),
-    bounds: () => [-100000, 100000],
-    begin() {
-      input.addEventListener('input', onInput);
-    },
-    preview([value]) {
-      input.value = String(value);
-      editAlignmentSpacing(input);
-      lastInput = input.value;
-      lastValue = value;
-    },
-    commit() {
-      input.removeEventListener('input', onInput);
-    },
-    cancel() {
-      input.removeEventListener('input', onInput);
-      if (alignmentPreferences.spacing !== lastValue) return;
-      const live = document.querySelector('[data-align-spacing]');
-      if (live && live.value !== lastInput) return;
-      alignmentPreferences.spacing = originalValue;
-      if (live) {
-        live.value = originalInput;
-        editAlignmentSpacing(live);
-      }
-      if (alignmentPreferences.reference !== reference) {
-        saveAlignmentPreferences();
-        return;
-      }
-      try {
-        if (originalStorage === null) localStorage.removeItem(ALIGN_PREFERENCES_KEY);
-        else if (originalStorage !== undefined)
-          localStorage.setItem(ALIGN_PREFERENCES_KEY, originalStorage);
-      } catch {
-        /* The existing preference owner handles unavailable storage. */
-      }
-    },
-  };
+  return numericRegistry.bindingNamed('numericCommand', input);
 }
 // Individual raw remap controls retain the existing edit-remap Session owner.
 function remapIndividualNumericBinding(input) {
@@ -5024,351 +3599,6 @@ function remapIndividualNumericBinding(input) {
   };
 }
 // Remap batch deltas are local drafts; only the existing Move command edits points.
-function remapBatchNumericBinding(input) {
-  const nodeId = input.dataset.node,
-    axis = Number(input.dataset.batchAxis),
-    batch = remapBatches.get(nodeId);
-  if (input.dataset.batchAxis === undefined || !nodeId || ![0, 1].includes(axis) || !batch)
-    return null;
-  const owner = session,
-    envelope = owner.state,
-    compositionId = owner.activeCompositionId,
-    layerId = current().id,
-    epoch = sourceEpoch,
-    selectedIds = [...batch.selected],
-    step = input.dataset.scrubStep;
-  let originalInput,
-    originalValue,
-    lastInput,
-    lastValue,
-    inputVersion,
-    started = false;
-  const sameTarget = () =>
-    owner === session &&
-    owner.activeCompositionId === compositionId &&
-    owner.state.sessionId === envelope.sessionId &&
-    owner.state.expectedRevision === envelope.expectedRevision &&
-    current().id === layerId &&
-    sourceEpoch === epoch &&
-    current().nodes.some((n) => n.id === nodeId && n.type === 'Path Remap') &&
-    remapBatches.get(nodeId) === batch &&
-    batch.selected.size === selectedIds.length &&
-    selectedIds.length > 0 &&
-    selectedIds.every((id) => batch.selected.has(id)) &&
-    input.isConnected &&
-    input.matches('input[type="number"]') &&
-    input.dataset.node === nodeId &&
-    input.dataset.batchAxis === String(axis) &&
-    input.dataset.scrubStep === step &&
-    !input.disabled &&
-    !input.readOnly;
-  return {
-    mode: 'staged',
-    valid: () =>
-      sameTarget() &&
-      !inputComposing(input) &&
-      !penDraft &&
-      !nameEdit &&
-      !variableAction &&
-      !owner.hasTextComposition &&
-      !owner.hasGesture &&
-      !document.querySelector('dialog[open]') &&
-      (!started ||
-        (batch.delta[axis] === lastValue &&
-          input.value === lastInput &&
-          (remapBatchInputVersions.get(input) || 0) === inputVersion)),
-    read() {
-      originalInput = input.value;
-      const value = Number(originalInput);
-      if (!originalInput.trim() || !Number.isFinite(value))
-        throw Error('Expected a finite batch delta');
-      // Preserve a value typed before the drag, even when its native change has not fired yet.
-      if (batch.delta[axis] !== value) {
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-        if (batch.delta[axis] !== value) throw Error('Batch delta change cancelled');
-      }
-      originalValue = lastValue = value;
-      lastInput = originalInput;
-      inputVersion = remapBatchInputVersions.get(input) || 0;
-      started = true;
-      return [value];
-    },
-    step: () => Number(step),
-    bounds: () => [-Number.MAX_VALUE, Number.MAX_VALUE],
-    begin() {},
-    preview([value]) {
-      input.value = String(value);
-      batch.delta[axis] = value;
-      lastInput = input.value;
-      lastValue = value;
-    },
-    commit() {},
-    cancel() {
-      if (remapBatches.get(nodeId) !== batch || batch.delta[axis] !== lastValue) return;
-      const newerInput =
-        input.isConnected &&
-        (input.value !== lastInput || (remapBatchInputVersions.get(input) || 0) !== inputVersion);
-      const typed = newerInput && input.value.trim() ? Number(input.value) : NaN;
-      batch.delta[axis] = Number.isFinite(typed) && sameTarget() ? typed : originalValue;
-      if (!newerInput)
-        for (const peer of document.querySelectorAll('[data-batch-axis]'))
-          if (
-            peer.dataset.node === nodeId &&
-            peer.dataset.batchAxis === String(axis) &&
-            peer.value === lastInput
-          )
-            peer.value = originalInput;
-    },
-  };
-}
-function setLocalNumeric(input, value) {
-  const d = input.dataset;
-  if (d.layoutField) {
-    layoutDraft = { ...layoutConfig(), [d.layoutField]: value };
-    updateCanvas();
-  } else if (d.batchAxis !== undefined) remapBatch(d.node).delta[Number(d.batchAxis)] = value;
-  else if (d.alignSpacing !== undefined) editAlignmentSpacing(input);
-}
-function moveOtherNumeric(d, e, dx) {
-  if (!d.started) {
-    const text = d.capture.value;
-    if (!text.trim() || !Number.isFinite(Number(text))) {
-      d.capture.value = d.capture.defaultValue;
-      notify('Expected a finite number', true);
-      cancelInteraction();
-      return;
-    }
-    // Validate before dispatching change: Number("") is 0 and would otherwise
-    // overwrite the authored value before the cancelled scrub returns.
-    if (d.commandTarget && text !== d.capture.defaultValue)
-      d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
-    d.originalInput = d.capture.value;
-    d.original = Number(d.capture.value);
-    if (!d.capture.value.trim() || !Number.isFinite(d.original)) {
-      notify('Expected a finite number', true);
-      cancelInteraction();
-      return;
-    }
-    if (d.commandTarget) {
-      const initial = d.capture.dataset.dimension
-        ? displayLengthToDocumentUnits(d.original, d.capture.dataset.dimensionUnit || 'px')
-        : d.original;
-      d.gesture = beginGraphGesture({ ...d.commandTarget, initial });
-      if (!d.gesture) {
-        cancelInteraction();
-        return;
-      }
-    }
-    d.started = true;
-    if (!capturePointer(d.capture, e.pointerId)) {
-      cancelInteraction();
-      return;
-    }
-    d.capture.classList.add('scrubbing');
-  }
-  e.preventDefault();
-  const value = scrubNumericValues(
-    [d.original],
-    dx,
-    Number(d.capture.dataset.scrubStep),
-    Number(d.capture.min || -Number.MAX_VALUE),
-    Number(d.capture.max || Number.MAX_VALUE),
-  )[0];
-  d.capture.value = String(value);
-  if (d.localNumeric) {
-    setLocalNumeric(d.capture, value);
-    return;
-  }
-  try {
-    const commandValue = d.capture.dataset.dimension
-      ? displayLengthToDocumentUnits(value, d.capture.dataset.dimensionUnit || 'px')
-      : value;
-    d.gesture = session.dispatch({
-      ...session.state,
-      type: 'update-gesture',
-      payload: { ...d.gesture, update: { value: commandValue } },
-    });
-    d.preview = session.previewSnapshot(d.gesture.gestureId).document;
-    if (d.commandTarget.command === 'set-document-settings') fitCanvas();
-    updateCanvas();
-  } catch (error) {
-    notify(error.message, true);
-    cancelInteraction();
-  }
-}
-// Character and layout controls are source edits, not graph parameter fields.
-// Resolve their real targets explicitly; the floating palette has no .field wrapper.
-function textNumericTarget(input) {
-  const data = input.dataset;
-  if (data.arrangementGap) {
-    const n = current().nodes.find((n) => n.id === data.arrangementGap);
-    return n?.characterArrangement ? { textKind: 'arrangement-gap', nodeId: n.id } : null;
-  }
-  if (data.textLeadingValue || data.textWrapWidth)
-    return {
-      textKind: data.textLeadingValue ? 'leading' : 'wrap',
-      nodeId: data.textLeadingValue || data.textWrapWidth,
-    };
-  const context = characterContext();
-  if (!context) return null;
-  if (data.characterKerning !== undefined) {
-    const pair = pairContext(context);
-    return pair && matchesPairInput(input, context, pair)
-      ? {
-          textKind: 'kerning',
-          nodeId: context.n.id,
-          ids: pair.ids,
-          pairKey: pair.key,
-          targetText: context.n.text,
-        }
-      : null;
-  }
-  const textKind =
-      data.characterAxis !== undefined
-        ? 'offset'
-        : data.characterTransform
-          ? 'transform'
-          : data.characterStyle && data.characterStyle !== 'font'
-            ? 'style'
-            : null,
-    rows = textKind === 'style' ? context.typographySelected : context.selected;
-  if (
-    !textKind ||
-    !rows.length ||
-    (textKind === 'style' ? context.typographyReason : context.layout.reason)
-  )
-    return null;
-  return {
-    textKind,
-    nodeId: context.n.id,
-    ids: rows.map((g) => g.id),
-    key: data.characterTransform || data.characterStyle,
-    axis: Number(data.characterAxis || 0),
-    factor: ['width', 'height'].includes(data.characterStyle) ? 100 : 1,
-  };
-}
-function textNumericState(d) {
-  const layer = displayLayer(),
-    n = layer.nodes.find((n) => n.id === d.nodeId);
-  if (n?.type !== 'Text' || (d.started && n.text !== d.sourceText)) return null;
-  if (d.textKind === 'arrangement-gap')
-    return n.characterArrangement ? { n, values: [n.characterArrangement.gap] } : null;
-  if (d.textKind === 'leading')
-    return n.leading?.mode === 'manual' ? { n, values: [n.leading.value] } : null;
-  if (d.textKind === 'wrap') return n.textWrap ? { n, values: [wrapExtent(n.textWrap)] } : null;
-  const context = characterContext(evaluate(layer, fonts, displayDocument().imageAssets));
-  if (d.textKind === 'kerning') {
-    const pair = pairContext(context);
-    return context?.n.id === d.nodeId && n.text === d.targetText && pair?.key === d.pairKey
-      ? { n, values: [pair.value], manual: pair.manual }
-      : null;
-  }
-  if (
-    context?.n.id !== d.nodeId ||
-    (d.textKind === 'style' ? context.typographyReason : context.layout.reason) ||
-    characterEdit.selected.size !== d.ids.length ||
-    !d.ids.every((id) => characterEdit.selected.has(id))
-  )
-    return null;
-  const selectedRows = d.textKind === 'style' ? context.typographySelected : context.selected,
-    rows = d.ids.map((id) => selectedRows.find((g) => g.id === id));
-  if (rows.some((g) => !g)) return null;
-  return {
-    n,
-    rows,
-    values: rows.map((g) => (d.textKind === 'offset' ? g.offset[d.axis] : g[d.key] * d.factor)),
-  };
-}
-function moveTextNumeric(d, event, dx) {
-  let state = textNumericState(d);
-  if (!state) {
-    cancelInteraction();
-    return;
-  }
-  if (!d.started && d.capture.value !== d.capture.defaultValue) {
-    const text = d.capture.value,
-      expected = Number(text) / (d.factor || 1);
-    // Validate before dispatching change: Number("") is 0 and would otherwise
-    // commit a zero gap/edit before the cancelled scrub restores the model value.
-    if (!text.trim() || !Number.isFinite(expected)) {
-      d.capture.value = d.capture.defaultValue;
-      notify('Expected a finite number', true);
-      cancelInteraction();
-      return;
-    }
-    d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
-    state = textNumericState(d);
-    if (
-      !state ||
-      !state.values.every(
-        (value) => Math.abs(value - expected) <= 1e-12 * Math.max(1, Math.abs(expected)),
-      )
-    ) {
-      cancelInteraction();
-      return;
-    }
-  }
-  if (!d.started) {
-    d.sourceText = state.n.text;
-    d.originalValues = state.values;
-    d.originalManual = state.manual;
-    d.originalInput =
-      d.textKind === 'kerning' && !state.manual ? '' : mixedNumericDisplay(state.values);
-    d.gesture = beginGraphGesture({
-      kind: 'text-values',
-      layerId: d.layerId,
-      nodeId: d.nodeId,
-      textKind: d.textKind,
-      ids: d.ids,
-      key: d.key,
-      axis: d.axis,
-      pairKey: d.pairKey,
-    });
-    if (!d.gesture) {
-      cancelInteraction();
-      return;
-    }
-    d.started = true;
-    if (!capturePointer(d.capture, event.pointerId)) {
-      cancelInteraction();
-      return;
-    }
-    d.capture.classList.add('scrubbing');
-  }
-  event.preventDefault();
-  const values = scrubNumericValues(
-    d.originalValues,
-    dx,
-    Number(d.capture.dataset.scrubStep),
-    Number(d.capture.min),
-    Number(d.capture.max),
-  );
-  try {
-    d.gesture = session.dispatch({
-      ...session.state,
-      type: 'update-gesture',
-      payload: {
-        ...d.gesture,
-        update: {
-          values: d.textKind === 'style' ? values.map((value) => value / d.factor) : values,
-        },
-      },
-    });
-    d.preview = session.previewSnapshot(d.gesture.gestureId).document;
-  } catch (error) {
-    notify(error.message, true);
-    cancelInteraction();
-    return;
-  }
-  d.capture.value =
-    d.textKind === 'kerning' && !d.originalManual && values[0] === d.originalValues[0]
-      ? ''
-      : mixedNumericDisplay(values);
-  updateCanvas();
-}
-function mixedNumericDisplay(values) {
-  return values.some((value) => value !== values[0]) ? '' : String(values[0]);
-}
 const nodeTypeLabel = (type) => (type === 'Join Geometry' ? 'Join Paths' : type);
 const nodeDisplayName = (n) =>
   n.type === 'Join Geometry' && n.name === 'Join Geometry' ? 'Join Paths' : n.name;
@@ -7097,6 +5327,10 @@ function clearExportPresetSelection(format) {
     const select = app.querySelector('#png-export-preset');
     if (select) select.value = '';
   }
+}
+function invalidatePngNumericScrub() {
+  if (drag?.capture?.id === 'png-ppi' && drag.behavior) cancelInteraction(false);
+  pngSettingsRevision++;
 }
 function saveCurrentExportPreset(format) {
   if (format === 'png') invalidatePngNumericScrub();
@@ -14586,6 +12820,22 @@ app.addEventListener('change', (event) => {
   if (!key) return;
   const n = current().nodes.find((n) => n.id === el.dataset.osNode && n.osFont?.version >= 2);
   if (!n || osTextDrafts.has(n.id)) return;
+  if (el.type !== 'checkbox' && !['alignment', 'writingMode'].includes(key)) {
+    const parsed = parseNumericText(el.value);
+    if (parsed.error) {
+      const fallback =
+        key === 'size'
+          ? n.params.size.value
+          : key === 'tracking'
+            ? n.params.letterSpacing.value
+            : key === 'lineSpacing'
+              ? n.params.lineSpacing.value
+              : Number(el.defaultValue);
+      if (Number.isFinite(fallback)) el.value = String(fallback);
+      notify('Expected a finite number', true);
+      return;
+    }
+  }
   const value =
     el.type === 'checkbox'
       ? el.checked
@@ -15169,12 +13419,7 @@ app.addEventListener('input', (e) => {
     return;
   }
   if (e.target.id === 'png-ppi') {
-    const value = e.target.value;
-    invalidatePngNumericScrub();
-    e.target.value = value;
-    clearExportPresetSelection('png');
-    pngPpi = Number(value);
-    updatePngExportPreview();
+    numericRegistry.inputHandler(e.target);
     return;
   }
   if (e.target.matches('[data-grid-opacity]')) {
@@ -15408,6 +13653,7 @@ app.addEventListener('change', async (e) => {
     return;
   }
   if (drag?.type === 'numeric' && drag.started && el === drag.capture) return;
+  if (numericRegistry.commitFromInput(el, e)) return;
   if (d.remapOutput !== undefined) {
     const edited = remapOutputEdited.has(el);
     try {
@@ -15480,26 +13726,6 @@ app.addEventListener('change', async (e) => {
     render();
     return;
   }
-  if (d.characterKerning !== undefined) {
-    const context = characterContext(),
-      pair = pairContext(context);
-    if (!matchesPairInput(el, context, pair)) return;
-    if (!el.value.trim()) {
-      notify('Enter a value or choose Inherit pair', true);
-      return;
-    }
-    commandChange(
-      'set-character-kerning',
-      { nodeId: context.n.id, changes: { [pair.key]: Number(el.value) } },
-      'Pair kerning updated',
-      true,
-    );
-    // A committed or rejected edit is no longer a draft. In particular, do not
-    // let focus restoration carry a rejected path-overflow value into the render.
-    const committed = selectedNode().characterPositions?.kerningPairs?.[pair.key];
-    el.value = committed === undefined ? '' : String(committed);
-    return;
-  }
   if (d.characterStyle !== undefined) {
     const context = characterContext(),
       property = d.characterStyle;
@@ -15536,65 +13762,11 @@ app.addEventListener('change', async (e) => {
     settleNumericControl(el, result);
     return;
   }
-  if (d.characterTransform !== undefined) {
-    const context = characterContext(),
-      property = d.characterTransform,
-      value = Number(el.value);
-    if (
-      !['rotation', 'scale'].includes(property) ||
-      !el.value.trim() ||
-      !Number.isFinite(value) ||
-      (property === 'rotation' ? Math.abs(value) > 36000 : value < 0.01 || value > 100)
-    ) {
-      notify('Character rotation: -36000 to 36000 degrees; uniform scale: 0.01 to 100', true);
-      return;
-    }
-    if (context?.selected.length && !context.layout.reason)
-      commandChange(
-        'set-character-transforms',
-        {
-          nodeId: context.n.id,
-          characterIds: context.selected.map((g) => g.id),
-          patch: { [property]: value },
-        },
-        'Character shapes updated',
-        true,
-      );
-    return;
-  }
-  if (d.characterAxis !== undefined) {
-    const context = characterContext(),
-      value = Number(el.value),
-      axis = Number(d.characterAxis);
-    if (!el.value.trim() || !Number.isFinite(value) || Math.abs(value) > 100000) {
-      notify('Character offset must be between -100000 and 100000 px', true);
-      return;
-    }
-    if (context?.selected.length)
-      commandChange(
-        'set-character-offsets',
-        {
-          nodeId: context.n.id,
-          changes: Object.fromEntries(
-            context.selected.map((g) => [g.id, g.offset.map((v, i) => (i === axis ? value : v))]),
-          ),
-        },
-        'Character positions updated',
-        true,
-      );
-    return;
-  }
   if (d.batchPoint) {
     const selected = remapBatch(d.node).selected;
     if (el.checked) selected.add(d.batchPoint);
     else selected.delete(d.batchPoint);
     scheduleRender();
-    return;
-  }
-  if (d.batchAxis !== undefined) {
-    const value = Number(el.value);
-    if (Number.isFinite(value)) remapBatch(d.node).delta[Number(d.batchAxis)] = value;
-    else notify('Expected a finite batch delta', true);
     return;
   }
   if (el.id === 'png-export-mode') {
@@ -15603,15 +13775,6 @@ app.addEventListener('change', async (e) => {
     clearExportPresetSelection('png');
     pngExportMode = el.value;
     render();
-    return;
-  }
-  if (el.id === 'png-ppi') {
-    const value = el.value;
-    invalidatePngNumericScrub();
-    el.value = value;
-    clearExportPresetSelection('png');
-    pngPpi = Number(value);
-    updatePngExportPreview();
     return;
   }
   if (el.id === 'png-scale') {
@@ -15759,13 +13922,8 @@ app.addEventListener('change', async (e) => {
       );
     return;
   }
-  if (d.layoutField || d.layoutPreview !== undefined) {
-    if (d.layoutField)
-      layoutDraft = {
-        ...layoutConfig(),
-        [d.layoutField]: el.value.trim() ? Number(el.value) : NaN,
-      };
-    else layoutPreview = el.checked;
+  if (d.layoutPreview !== undefined) {
+    layoutPreview = el.checked;
     if (pointerActive) scheduleRender();
     else render();
     return;
@@ -15823,23 +13981,6 @@ app.addEventListener('change', async (e) => {
   }
   if (d.variableInstance) {
     await selectVariableInstance(el);
-    return;
-  }
-  if (d.variableAxis) {
-    const n = current().nodes.find((n) => n.id === d.variableNode);
-    if (!n?.variation || !el.value.trim() || !Number.isFinite(Number(el.value))) {
-      notify('Enter a finite axis value', true);
-      return;
-    }
-    await preparedChange(
-      'set-variable-font',
-      {
-        nodeId: n.id,
-        fontId: n.font,
-        axes: { ...n.variation.axes, [d.variableAxis]: Number(el.value) },
-      },
-      'Variable axis updated',
-    );
     return;
   }
   if (d.text) {
@@ -16850,17 +14991,6 @@ function cancelInteraction(renderView = true) {
     });
   if (old?.behavior) old.behavior.cancel();
   old?.capture?.classList.remove('scrubbing');
-  if (old?.localNumeric && old.started) {
-    old.capture.value = old.originalInput;
-    const original = Number(old.originalInput);
-    setLocalNumeric(
-      old.capture,
-      old.originalInput?.trim() && Number.isFinite(original) ? original : old.original,
-    );
-  }
-  // Do not let focus restoration retain the cancelled scrub preview as a typed draft.
-  if (old?.type === 'numeric' && old.started && !old.behavior)
-    old.capture.value = old.originalInput ?? String(old.original);
   pointerActive = false;
   snapMatches = [];
   wiring = null;
@@ -17176,7 +15306,7 @@ app.addEventListener('pointerdown', (e) => {
     const binding = numericBehaviorBinding(numeric),
       hitRect = numeric.getBoundingClientRect();
     if (binding && !binding.valid()) return;
-    if (binding?.valid() && (!hitRect.width || e.clientX < hitRect.right - 18)) {
+    if (binding && (!hitRect.width || e.clientX < hitRect.right - 18)) {
       drag = {
         type: 'numeric',
         binding,
@@ -17185,39 +15315,6 @@ app.addEventListener('pointerdown', (e) => {
         capture: numeric,
         pointerId: e.pointerId,
         startX: e.clientX,
-        started: false,
-      };
-      return;
-    }
-    const field = numeric.closest('.field[data-node]'),
-      n = field && current().nodes.find((n) => n.id === field.dataset.node),
-      q = n && parameter(n, field.dataset.key),
-      textTarget = !q && textNumericTarget(numeric),
-      otherTarget = !q && !textTarget && numericControlTarget(numeric),
-      rect = numeric.getBoundingClientRect();
-    // Leave the native spinner hit area alone. A click elsewhere still focuses/selects text.
-    if (
-      (!current().locked || otherTarget?.localNumeric) &&
-      ((q && !q.locked && (numeric.dataset.base !== undefined || (!q.source && !q.expression))) ||
-        textTarget ||
-        otherTarget) &&
-      (!rect.width || e.clientX < rect.right - 18)
-    ) {
-      drag = {
-        type: 'numeric',
-        ...(textTarget ||
-          otherTarget || {
-            nodeId: n.id,
-            key: field.dataset.key,
-            axis: Number(numeric.dataset.axis || 0),
-            alpha: numeric.dataset.color === 'alpha',
-            factor: Number(numeric.dataset.valueFactor || 1),
-            authoredBase: numeric.dataset.base !== undefined,
-          }),
-        layerId: current().id,
-        startX: e.clientX,
-        pointerId: e.pointerId,
-        capture: numeric,
         started: false,
       };
       return;
@@ -18803,145 +16900,28 @@ function movePointer(e) {
   if (drag.type === 'numeric') {
     const d = drag,
       dx = e.clientX - d.startX;
-    if (d.behavior) {
-      try {
-        if (d.behavior.move(dx).cancelled) {
-          cancelInteraction();
-          return;
-        }
-      } catch (error) {
-        notify(error.message, true);
-      }
-      if (d.behavior.active) {
-        e.preventDefault();
-        if (!d.started) {
-          d.started = true;
-          if (!capturePointer(d.capture, e.pointerId)) {
-            cancelInteraction();
-            return;
-          }
-          d.capture.classList.add('scrubbing');
-        }
-      }
-      return;
-    }
-    if (!d.started && Math.abs(dx) < 4) return;
-    if (
-      current().id !== d.layerId ||
-      (current().locked && !d.localNumeric) ||
-      !d.capture.isConnected ||
-      d.capture.disabled ||
-      d.capture.readOnly
-    ) {
-      cancelInteraction();
-      return;
-    }
-    if (d.commandTarget || d.localNumeric) {
-      moveOtherNumeric(d, e, dx);
-      return;
-    }
-    if (d.textKind) {
-      moveTextNumeric(d, e, dx);
-      return;
-    }
-    // Finish any typed draft before taking the drag snapshot. It remains its own edit.
-    if (!d.started && d.capture.value !== d.capture.defaultValue) {
-      const text = d.capture.value,
-        expected = Number(text) / (d.factor || 1);
-      // Validate before dispatching change: Number("") is 0 and would otherwise
-      // overwrite the authored value before the cancelled scrub returns.
-      if (!text.trim() || !Number.isFinite(expected)) {
-        d.capture.value = d.capture.defaultValue;
-        notify('Expected a finite number', true);
-        cancelInteraction();
-        return;
-      }
-      d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
-      const node = current().nodes.find((n) => n.id === d.nodeId),
-        q = parameter(node, d.key),
-        actual = q
-          ? d.alpha
-            ? q.value.alpha
-            : q.type === 'Vector2'
-              ? q.value[d.axis]
-              : q.value
-          : NaN;
-      if (!q || actual !== expected) {
-        cancelInteraction();
-        return;
-      }
-    }
-    const n = current().nodes.find((n) => n.id === d.nodeId),
-      q = n && parameter(n, d.key);
-    if (!q || current().locked || q.locked || (!d.authoredBase && (q.source || q.expression))) {
-      cancelInteraction();
-      return;
-    }
-    if (!d.started) {
-      d.original = d.alpha ? q.value.alpha : q.type === 'Vector2' ? q.value[d.axis] : q.value;
-      if (isTransform(n) && !n.params[d.key] && ['position', 'scaleWidth'].includes(d.key)) {
-        try {
-          const evaluated = renderEvaluation.parameterValue(n.id, d.key);
-          d.original = q.type === 'Vector2' ? evaluated[d.axis] : evaluated;
-        } catch {
-          cancelInteraction();
-          return;
-        }
-      }
-      d.gesture = beginGraphGesture({
-        kind: 'parameter',
-        layerId: d.layerId,
-        nodeId: d.nodeId,
-        key: d.key,
-        transformControl: isTransform(n),
-        authoredBase: d.authoredBase,
-        ...(q.type === 'Vector2' ? { axis: d.axis } : {}),
-        ...(d.alpha ? { alpha: true } : {}),
-      });
-      if (!d.gesture) {
-        cancelInteraction();
-        return;
-      }
-      d.started = true;
-      if (!capturePointer(d.capture, e.pointerId)) {
-        cancelInteraction();
-        return;
-      }
-      d.capture.classList.add('scrubbing');
-    }
-    e.preventDefault();
-    const [min, max] = d.alpha ? [0, 1] : numericLimits(n, d.key),
-      step = Number(d.capture.dataset.scrubStep),
-      // Subtract the activation threshold so a click with slight jitter never jumps.
-      distance = Math.sign(dx) * Math.max(0, Math.abs(dx) - 4),
-      adjusted = d.original + (Math.trunc(distance) * step) / (d.factor || 1),
-      value =
-        Math.trunc(distance) === 0
-          ? d.original
-          : Math.max(
-              min,
-              Math.min(
-                max,
-                n.type === 'Geometry Repeater' && d.key === 'rotation'
-                  ? adjusted
-                  : Number(adjusted.toPrecision(15)),
-              ),
-            );
-    if (!Number.isFinite(value)) return;
+    if (!d.behavior) return;
     try {
-      d.gesture = session.dispatch({
-        ...session.state,
-        type: 'update-gesture',
-        payload: { ...d.gesture, update: { value } },
-      });
-      d.preview = session.previewSnapshot(d.gesture.gestureId).document;
+      if (d.behavior.move(dx).cancelled) {
+        cancelInteraction();
+        return;
+      }
     } catch (error) {
-      notify(error.message, true);
-      cancelInteraction();
+      if (!error.silent) notify(error.message, true);
+      if (!d.behavior.active) cancelInteraction();
       return;
     }
-    d.capture.value = String(value * (d.factor || 1));
-    updateCanvas();
+    if (d.behavior.active) {
+      e.preventDefault();
+      if (!d.started) {
+        d.started = true;
+        if (!capturePointer(d.capture, e.pointerId)) {
+          cancelInteraction();
+          return;
+        }
+        d.capture.classList.add('scrubbing');
+      }
+    }
     return;
   }
   if (drag.type === 'graph-overview') {
@@ -19171,25 +17151,6 @@ document.addEventListener('pointerup', (e) => {
     cancelInteraction();
     return;
   }
-  if (drag?.type === 'numeric' && drag.started && !drag.behavior) {
-    const n = current().nodes.find((n) => n.id === drag.nodeId),
-      q = !drag.textKind && n && parameter(n, drag.key);
-    if (
-      current().id !== drag.layerId ||
-      (current().locked && !drag.localNumeric) ||
-      !drag.capture.isConnected ||
-      drag.capture.disabled ||
-      drag.capture.readOnly ||
-      (drag.commandTarget || drag.localNumeric
-        ? false
-        : drag.textKind
-          ? !textNumericState(drag)
-          : !q || q.locked || (!drag.authoredBase && (q.source || q.expression)))
-    ) {
-      cancelInteraction();
-      return;
-    }
-  }
   let artworkResolution = null;
   if (drag?.type === 'artwork') {
     artworkResolution = artworkMove();
@@ -19355,7 +17316,6 @@ document.addEventListener('pointerup', (e) => {
       document.querySelector('.canvas-stage').focus({ preventScroll: true });
       return;
     }
-    if (d.type === 'numeric' && !d.started) return;
     if (d.type === 'node' && !d.started && d.nameTarget) {
       if (nameClicked(current().id, d.nameTarget, e)) return;
     }
@@ -20660,12 +18620,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (numericExpressionInput && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
-    e.target.value = e.target.defaultValue;
-    e.target.type = 'number';
-    delete e.target.dataset.numericExpression;
-    numericInputDrafts.delete(e.target);
-    remapOutputEdited.delete(e.target);
-    if (needsRender) scheduleRender();
+    numericRegistry.escapeRestore(e.target);
     return;
   }
   if (numericExpressionInput && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -20689,23 +18644,17 @@ document.addEventListener('keydown', (e) => {
       }
       return;
     }
-    if (input.dataset.handlePolar || input.dataset.remapOutput !== undefined) {
-      e.preventDefault();
-      input.dispatchEvent(new window.Event('change', { bubbles: true }));
-      return;
+    // Every numeric control commits its draft through the shared registry on Enter.
+    e.preventDefault();
+    if (input.type !== 'number' || input.dataset.numericExpression !== undefined) {
+      const raw = input.value;
+      delete input.dataset.numericExpression;
+      input.type = 'number';
+      input.inputMode = '';
+      if (raw.trim() && Number.isFinite(Number(raw))) input.value = String(Number(raw));
     }
-    if (input.dataset.value !== undefined) {
-      e.preventDefault();
-      if (input.type !== 'number' || input.dataset.numericExpression !== undefined) {
-        const raw = input.value;
-        delete input.dataset.numericExpression;
-        input.type = 'number';
-        input.inputMode = '';
-        if (raw.trim() && Number.isFinite(Number(raw))) input.value = String(Number(raw));
-      }
-      input.dispatchEvent(new window.Event('change', { bubbles: true }));
-      return;
-    }
+    numericRegistry.enterCommit(input, e);
+    return;
   }
   if (e.target.matches?.('[data-rename-name]')) {
     if (e.isComposing || e.keyCode === 229 || nameEdit?.composing) return;
