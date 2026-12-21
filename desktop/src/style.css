@@ -947,6 +947,10 @@ header {
 .inspector-body .field label {
   width: 76px;
 }
+.field.stroke-marker-field label,
+.inspector-body .field.stroke-marker-field label {
+  width: 86px;
+}
 .inspector-body input {
   width: 66px;
 }

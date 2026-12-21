@@ -38,6 +38,14 @@ function validateStroke(stroke) {
     fail('Expand Stroke has an invalid dash pattern');
   if (dash.some((length) => length !== 0))
     fail('Expand Stroke supports solid strokes only; remove the dash pattern first');
+  if (
+    [stroke.markerStart, stroke.markerEnd].some(
+      (marker) => marker !== undefined && marker !== 'none',
+    )
+  )
+    fail(
+      'Expand Stroke does not support arrowhead markers; set Start marker and End marker to None first',
+    );
   if (stroke.dashOffset !== undefined && !Number.isFinite(stroke.dashOffset))
     fail('Expand Stroke has an invalid dash offset');
   return { width, cap, join, miterLimit };
