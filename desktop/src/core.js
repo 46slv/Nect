@@ -104,6 +104,12 @@ import {
 import { appendSVGPart } from './svg-part.js';
 import { svgRootAttributes } from './artboard-units.js';
 import { formatSvgExtent, formatSvgNumber, validateSvgPrecision } from './svg-number-format.js';
+import {
+  createStrokeMarkerContext,
+  markerReferenceAttributes,
+  strokeMarkerStyle,
+  validateStrokeMarker,
+} from './stroke-markers.js';
 import { OPENTYPE_SCHEMA_VERSION, validateTextFeatures } from './opentype-features.js';
 import { imageAssetFor, keyerSettings, MAX_ACTIVE_KEYERS } from './image-keyer.js';
 import { MAX_ACTIVE_IMAGE_DITHERS } from './image-dither.js';
@@ -555,7 +561,12 @@ export function validateStrokeStyle(n) {
     dash.some((v) => !Number.isFinite(v) || v < 0 || v > 100000)
   )
     throw Error('Dash pattern needs up to 32 lengths from 0 to 100000 px');
-  return { cap: n.strokeCap ?? 'butt', join: n.strokeJoin ?? 'miter', dash: [...dash] };
+  return {
+    cap: n.strokeCap ?? 'butt',
+    join: n.strokeJoin ?? 'miter',
+    dash: [...dash],
+    ...strokeMarkerStyle(n.markerStart, n.markerEnd),
+  };
 }
 export function point(x, y) {
   return {
@@ -2721,6 +2732,8 @@ export function evaluate(
                 n.strokeCap,
                 n.strokeJoin,
                 n.strokeDash,
+                n.markerStart,
+                n.markerEnd,
                 n.rawPath,
                 n.asset,
                 n.asset && imageAssets[n.asset]
@@ -4888,6 +4901,7 @@ export function renderElement(
       throw Error('Invalid stroke width');
   }
   if (!value.contours.some((c) => c.points.length)) return '';
+  const markerContext = createStrokeMarkerContext(gradientId, precision);
   function shape(path, attrs = '', solid = fill, pen = stroke) {
     if (path.contours.some((c) => c.group !== undefined))
       return `<g ${attrs} data-layer="${escape(l.name)}">${contourGroups(path)
@@ -4913,7 +4927,32 @@ export function renderElement(
             : `<g opacity="${formatSvgNumber(opacity, precision)}">${content}</g>`;
         })
         .join('')}</g>`;
-    return `<path ${attrs} data-layer="${escape(l.name)}" d="${escape(pathData(path, precision))}" fill="${gradient ? gradient.paint : solid ? escape(solid.hex) : 'none'}"${solid && !gradient ? ` fill-opacity="${formatSvgNumber(solid.alpha, precision)}"` : ''} fill-rule="nonzero"${pen ? ` stroke="${escape(pen.hex)}" stroke-opacity="${formatSvgNumber(pen.alpha, precision)}" stroke-width="${formatSvgExtent(pen.width, precision)}" stroke-linecap="${pen.cap}" stroke-linejoin="${pen.join}" stroke-miterlimit="${formatSvgNumber(pen.miterLimit, precision)}" stroke-dasharray="${pen.dash.length ? pen.dash.map((number) => formatSvgNumber(number, precision)).join(' ') : 'none'}" stroke-dashoffset="${formatSvgNumber(pen.dashOffset, precision)}"` : ''}/>`;
+    // Markers apply to open contours only. All-open paths carry marker attributes
+    // directly; mixed paths get marker-only overlays so closed contours never
+    // receive arrowheads. Unset/'none' keeps the legacy bytes untouched.
+    const markerStart = pen ? validateStrokeMarker(pen.markerStart, 'start') : 'none',
+      markerEnd = pen ? validateStrokeMarker(pen.markerEnd, 'end') : 'none',
+      drawn = path.contours.filter((c) => c.points.length),
+      open = drawn.filter((c) => !c.closed),
+      markersRequested = !!pen && (markerStart !== 'none' || markerEnd !== 'none'),
+      markersOnPath = markersRequested && open.length > 0 && open.length === drawn.length,
+      markersOnOverlay = markersRequested && open.length > 0 && open.length !== drawn.length;
+    let markerAttributes = '';
+    if (markersOnPath || markersOnOverlay) {
+      const startId = markerStart === 'none' ? null : markerContext.reference(markerStart, pen),
+        endId = markerEnd === 'none' ? null : markerContext.reference(markerEnd, pen);
+      markerAttributes = markerReferenceAttributes(startId, endId);
+    }
+    const markup = `<path ${attrs} data-layer="${escape(l.name)}" d="${escape(pathData(path, precision))}" fill="${gradient ? gradient.paint : solid ? escape(solid.hex) : 'none'}"${solid && !gradient ? ` fill-opacity="${formatSvgNumber(solid.alpha, precision)}"` : ''} fill-rule="nonzero"${pen ? ` stroke="${escape(pen.hex)}" stroke-opacity="${formatSvgNumber(pen.alpha, precision)}" stroke-width="${formatSvgExtent(pen.width, precision)}" stroke-linecap="${pen.cap}" stroke-linejoin="${pen.join}" stroke-miterlimit="${formatSvgNumber(pen.miterLimit, precision)}" stroke-dasharray="${pen.dash.length ? pen.dash.map((number) => formatSvgNumber(number, precision)).join(' ') : 'none'}" stroke-dashoffset="${formatSvgNumber(pen.dashOffset, precision)}"${markersOnPath ? markerAttributes : ''}` : ''}/>`;
+    const overlays = markersOnOverlay
+      ? open
+          .map(
+            (contour) =>
+              `<path d="${escape(pathData({ ...path, contours: [contour] }, precision))}" fill="none" stroke="none" stroke-width="${formatSvgExtent(pen.width, precision)}"${markerAttributes} pointer-events="none"/>`,
+          )
+          .join('')
+      : '';
+    return `${markerContext.takeDefs()}${markup}${overlays}`;
   }
   return `${gradient ? `<defs>${gradient.definition}</defs>` : ''}${shape(value, attributes)}`;
 }
@@ -7598,6 +7637,9 @@ export class CommandSession {
           stroke.params.dashOffset.value = style.dashOffset ?? 0;
           stroke.strokeCap = style.cap ?? 'butt';
           stroke.strokeJoin = style.join ?? 'miter';
+          if (style.markerStart && style.markerStart !== 'none')
+            stroke.markerStart = style.markerStart;
+          if (style.markerEnd && style.markerEnd !== 'none') stroke.markerEnd = style.markerEnd;
           target.nodes.push(stroke);
           connect(target, painted.id, stroke.id, 'path');
           painted = stroke;
@@ -8879,13 +8921,25 @@ export class CommandSession {
               'strokeCap',
               'strokeJoin',
               'strokeDash',
+              'markerStart',
+              'markerEnd',
             ].includes(key),
         )
       )
         throw Error('Invalid node settings');
-      if (Object.keys(settings).some((key) => key.startsWith('stroke')) && item.type !== 'Stroke')
+      if (
+        Object.keys(settings).some(
+          (key) => key.startsWith('stroke') || ['markerStart', 'markerEnd'].includes(key),
+        ) &&
+        item.type !== 'Stroke'
+      )
         throw Error('Stroke settings require a Stroke node');
-      for (const [key, value] of Object.entries(settings)) item[key] = clone(value);
+      for (const [key, value] of Object.entries(settings)) {
+        // Marker defaults omit the key so returning to None restores exact legacy bytes.
+        if (['markerStart', 'markerEnd'].includes(key) && (value === undefined || value === 'none'))
+          delete item[key];
+        else item[key] = clone(value);
+      }
     } else if (type === 'connect')
       connect(target, payload.sourceId, payload.nodeId, payload.key, false, payload.sourcePort);
     else if (type === 'disconnect') {

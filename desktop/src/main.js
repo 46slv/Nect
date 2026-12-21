@@ -50,6 +50,7 @@ import {
   formatDocumentLength,
 } from './artboard-units.js';
 import { SVG_EXPORT_PRECISIONS } from './svg-number-format.js';
+import { STROKE_MARKERS, STROKE_MARKER_LABELS } from './stroke-markers.js';
 import { formatParameterResult } from './parameter-result-format.js';
 import { applyExportPreset, loadExportPresets, saveExportPreset } from './export-presets.js';
 import { standardLigatureSupport, textFeatureReason } from './opentype-features.js';
@@ -6744,6 +6745,8 @@ function strokeControls(n) {
       : dash.length === 2 && dash[0] === 0 && dash[1] === 8 && n.strokeCap === 'round'
         ? 'dotted'
         : 'custom';
+  const markerSelect = (key, label, aria) =>
+    `<div class="field stroke-marker-field"><label>${label}</label><select data-stroke-marker-${key}="${n.id}" aria-label="${aria}">${STROKE_MARKERS.map((value) => `<option value="${value}" ${(n[key === 'start' ? 'markerStart' : 'markerEnd'] || 'none') === value ? 'selected' : ''}>${STROKE_MARKER_LABELS[value]}</option>`).join('')}</select></div>`;
   return `<div class="field"><label>Stroke style</label><select data-stroke-preset="${n.id}" aria-label="Stroke style preset">${[
     ['solid', 'Solid'],
     ['dashed', 'Dashed'],
@@ -6756,7 +6759,7 @@ function strokeControls(n) {
     )
     .join(
       '',
-    )}</select></div><div class="field"><label>Line cap</label><select data-stroke-cap="${n.id}" aria-label="Stroke line cap">${['butt', 'round', 'square'].map((v) => `<option value="${v}" ${(n.strokeCap || 'butt') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="field"><label>Line join</label><select data-stroke-join="${n.id}" aria-label="Stroke line join">${['miter', 'round', 'bevel'].map((v) => `<option value="${v}" ${(n.strokeJoin || 'miter') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="field"><label>Dash / gap (px)</label><input data-stroke-dash="${n.id}" aria-label="Stroke dash pattern" value="${esc((n.strokeDash || []).join(' '))}" placeholder="Solid, or e.g. 12 6"></div><p class="font-note">Odd patterns repeat twice. Empty/none or all zero is solid. Miter limit is a ratio; dashOffset is px.</p>`;
+    )}</select></div><div class="field"><label>Line cap</label><select data-stroke-cap="${n.id}" aria-label="Stroke line cap">${['butt', 'round', 'square'].map((v) => `<option value="${v}" ${(n.strokeCap || 'butt') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="field"><label>Line join</label><select data-stroke-join="${n.id}" aria-label="Stroke line join">${['miter', 'round', 'bevel'].map((v) => `<option value="${v}" ${(n.strokeJoin || 'miter') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="field"><label>Dash / gap (px)</label><input data-stroke-dash="${n.id}" aria-label="Stroke dash pattern" value="${esc((n.strokeDash || []).join(' '))}" placeholder="Solid, or e.g. 12 6"></div>${markerSelect('start', 'Start marker', 'Stroke start marker')}${markerSelect('end', 'End marker', 'Stroke end marker')}<p class="font-note">Odd patterns repeat twice. Empty/none or all zero is solid. Miter limit is a ratio; dashOffset is px.</p>`;
 }
 function operationControls(n) {
   const options = operationOptions[n.type];
@@ -15677,6 +15680,8 @@ app.addEventListener('change', async (e) => {
     d.strokeCap ||
     d.strokeJoin ||
     d.strokeDash ||
+    d.strokeMarkerStart ||
+    d.strokeMarkerEnd ||
     d.positionReference ||
     d.layerName !== undefined ||
     d.dimension
@@ -15721,6 +15726,8 @@ app.addEventListener('change', async (e) => {
             d.strokeCap ||
             d.strokeJoin ||
             d.strokeDash ||
+            d.strokeMarkerStart ||
+            d.strokeMarkerEnd ||
             d.positionReference,
           key = d.vectorPositionHandle
             ? 'canvasPositionHandle'
@@ -15730,7 +15737,11 @@ app.addEventListener('change', async (e) => {
                 ? 'strokeJoin'
                 : d.strokeDash
                   ? 'strokeDash'
-                  : 'positionReference',
+                  : d.strokeMarkerStart
+                    ? 'markerStart'
+                    : d.strokeMarkerEnd
+                      ? 'markerEnd'
+                      : 'positionReference',
           value = d.vectorPositionHandle
             ? el.checked
             : d.strokeDash
