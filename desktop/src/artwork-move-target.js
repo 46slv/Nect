@@ -410,7 +410,9 @@ export function resolveArtworkMoveTarget(
     if (
       !n.params ||
       Object.keys(n.params).some((key) => !Object.hasOwn(expected, key)) ||
-      Object.keys(expected).some((key) => !n.params[key])
+      Object.keys(expected).some(
+        (key) => !n.params[key] && !(n.type === 'Rectangle' && key === 'cornerRadius'),
+      )
     )
       return unsupported('invalid-parameters', 'The artwork capsule has unexpected parameters.');
     for (const [key, input] of Object.entries(n.params)) {

@@ -579,6 +579,11 @@ export function point(x, y) {
 }
 export function node(type, x = 40, y = 40) {
   if (!definitions[type]) throw Error('Unknown node type');
+  const params = clone(definitions[type]);
+  // Rectangle cornerRadius defaults to the sharp legacy 4-point path. Omit
+  // that implicit default until authored so existing document bytes and
+  // golden geometry stay byte-identical for zero-radius rectangles.
+  if (type === 'Rectangle' && params.cornerRadius?.value === 0) delete params.cornerRadius;
   return {
     id: uid('node'),
     type,
@@ -586,7 +591,7 @@ export function node(type, x = 40, y = 40) {
     position: [x, y],
     width: 264,
     collapsed: false,
-    params: clone(definitions[type]),
+    params,
     ...(builtinNodeRegistry.get(type)?.initialFields() ?? {}),
     points: type === 'Curve' ? [point(250, 150), point(450, 150), point(350, 350)] : [],
     operation: isDither(type)
@@ -1562,6 +1567,10 @@ function parameterFallback(n, key) {
     (n.params.b?.source || n.params.b?.locked)
   )
     return p('Path', null);
+  // Legacy Rectangle documents may omit cornerRadius; keep them byte-stable
+  // and treat the missing value as the sharp default until it is authored.
+  if (n.type === 'Rectangle' && key === 'cornerRadius' && !n.params?.cornerRadius)
+    return p('Scalar', 0);
   return transformParameter(n, key);
 }
 // Only bare value is new syntax; a quoted parameter key named "value" is not.
@@ -4415,6 +4424,8 @@ export function validate(doc) {
       }
       if ((extraTransform.length || n.type === 'Vector Transform') && sourceSchemaVersion < 11)
         throw Error('Extended Transform requires schemaVersion 11');
+      const missingRectangleCorner =
+        n.type === 'Rectangle' && !Object.hasOwn(n.params, 'cornerRadius') ? 1 : 0;
       if (
         Object.keys(n.params).length !==
         Object.keys(definitions[n.type]).length +
@@ -4423,18 +4434,22 @@ export function validate(doc) {
           (extraMaskLuminance ? 1 : 0) +
           (n.type === 'Join Geometry' ? n.joinInputOrder.length - 2 : 0) +
           (n.type === 'Boolean' && n.booleanInputOrder ? n.booleanInputOrder.length - 2 : 0) +
-          (n.type === TANGENT_PATH_TYPE ? n.tangentCircleIds.length * 3 : 0)
+          (n.type === TANGENT_PATH_TYPE ? n.tangentCircleIds.length * 3 : 0) -
+          missingRectangleCorner
       )
         throw Error('Unexpected parameter');
       for (const key of extraTransform) param(n.params[key], transformExtensions[key].type);
       if (n.params.skew && Math.abs(n.params.skew.value) >= 89.9)
         throw Error('Skew must be between -89.9 and 89.9 degrees');
-      for (const [key, def] of Object.entries(definitions[n.type]))
+      for (const [key, def] of Object.entries(definitions[n.type])) {
+        if (n.type === 'Rectangle' && key === 'cornerRadius' && !Object.hasOwn(n.params, key))
+          continue;
         param(
           n.params[key],
           n.paintMode && def.type === 'Path' ? 'PaintedPath' : def.type,
           n.type === 'Fill' && key === 'color',
         );
+      }
       if (n.type === 'Keyer')
         keyerSettings(n.params.keyColor.value, n.params.tolerance.value, n.params.softness.value);
       if (
@@ -4540,6 +4555,12 @@ export function validate(doc) {
         (n.params.radius.value < 0 || n.params.radius.value > 100000)
       )
         throw Error('Corner Round radius must be from 0 to 100000 px');
+      if (
+        n.type === 'Rectangle' &&
+        n.params.cornerRadius &&
+        (n.params.cornerRadius.value < 0 || n.params.cornerRadius.value > 100000)
+      )
+        throw Error('Rectangle corner radius must be from 0 to 100000 px');
       if (n.type === 'Trim Path') {
         const start = n.params.start.value,
           end = n.params.end.value;
@@ -9258,8 +9279,16 @@ export class CommandSession {
         result = { fontId: prepared.id, fontName: prepared.asset.name };
       }
     } else {
-      const node = target.nodes.find((node) => node.id === payload.nodeId),
-        q = node && parameter(node, payload.key);
+      const node = target.nodes.find((node) => node.id === payload.nodeId);
+      // Legacy Rectangle documents keep cornerRadius omitted until authored;
+      // the first edit creates the real parameter in this command candidate.
+      if (
+        node?.type === 'Rectangle' &&
+        payload.key === 'cornerRadius' &&
+        !Object.hasOwn(node.params || {}, 'cornerRadius')
+      )
+        node.params.cornerRadius = clone(definitions.Rectangle.cornerRadius);
+      const q = node && parameter(node, payload.key);
       if (!q) throw Error('Missing parameter');
       if (type === 'set-parameter-lock') {
         if (typeof payload.locked !== 'boolean') throw Error('Invalid lock state');

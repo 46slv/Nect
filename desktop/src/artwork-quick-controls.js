@@ -7,7 +7,10 @@ import { gradientCoordinateKeys, isGradientFill, finitePoint } from './artwork-g
 // allocates document state.
 
 const GEOMETRY = Object.freeze({
-  Rectangle: [{ key: 'size', label: 'Width × height', axes: ['width', 'height'] }],
+  Rectangle: [
+    { key: 'size', label: 'Width × height', axes: ['width', 'height'] },
+    { key: 'cornerRadius', label: 'Corner radius' },
+  ],
   Ellipse: [{ key: 'size', label: 'Width × height', axes: ['width', 'height'] }],
   Circle: [{ key: 'radius', label: 'Radius' }],
   Polygon: [
@@ -315,13 +318,16 @@ export function resolveArtworkQuickControls(layer) {
     );
 
   const fields = (target, descriptors) => {
-    for (const descriptor of descriptors)
-      if (
-        !target.params ||
-        !Object.hasOwn(target.params, descriptor.key) ||
-        !target.params[descriptor.key]
-      )
-        return null;
+    for (const descriptor of descriptors) {
+      if (target.params && Object.hasOwn(target.params, descriptor.key)) {
+        if (!target.params[descriptor.key]) return null;
+        continue;
+      }
+      // Legacy Rectangle documents omit cornerRadius until edited; the field
+      // still displays the default 0 and the first edit authors the value.
+      if (target.type === 'Rectangle' && descriptor.key === 'cornerRadius') continue;
+      return null;
+    }
     return descriptors.map((descriptor) => field(target.id, descriptor));
   };
   const geometry = fields(generator, GEOMETRY[generator.type]);

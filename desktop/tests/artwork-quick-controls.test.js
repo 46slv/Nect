@@ -54,7 +54,7 @@ const keys = (fields) => fields.map((field) => field.key);
 
 test('generator routes expose only their safe dimension and typography fields', () => {
   const cases = [
-    ['Rectangle', ['size'], ['width', 'height']],
+    ['Rectangle', ['size', 'cornerRadius'], ['width', 'height']],
     ['Ellipse', ['size'], ['width', 'height']],
     ['Circle', ['radius']],
     ['Polygon', ['radius', 'sides']],
@@ -204,7 +204,7 @@ test('literal single Linear, Radial and Angular gradients expose Geometry, Gradi
     const quick = resolveArtworkQuickControls(fixture.layer);
     assert.equal(quick.supported, true, `${type}: ${quick.reason}`);
     assert.equal(quick.generator.type, 'Rectangle');
-    assert.deepEqual(keys(quick.geometry), ['size']);
+    assert.deepEqual(keys(quick.geometry), ['size', 'cornerRadius']);
     assert.equal(quick.fill, null, type);
     assert.equal(quick.gradient.nodeId, gradient.id, type);
     assert.equal(quick.gradient.type, type, type);
@@ -371,7 +371,7 @@ test('layer, node and parameter locks and bypass keep existing field() safety bo
   fixture.fill.params.color.expression = 'value';
   const driven = resolveArtworkQuickControls(fixture.layer);
   assert.equal(driven.supported, true);
-  assert.deepEqual(keys(driven.geometry), ['size']);
+  assert.deepEqual(keys(driven.geometry), ['size', 'cornerRadius']);
   assert.equal(driven.fill.nodeId, fixture.fill.id);
 
   // Layer-level and route-node locks prevent the whole quick edit surface.

@@ -57,6 +57,8 @@ function literalSource(value) {
   const source = copyData(value);
   const parameterKeys =
     source?.type === 'Curve' ? ['closed'] : source?.type === 'Rectangle' ? ['center', 'size'] : [];
+  const allowedKeys =
+    source?.type === 'Rectangle' ? ['center', 'size', 'cornerRadius'] : parameterKeys;
   if (
     !parameterKeys.length ||
     source.bypassed ||
@@ -68,7 +70,7 @@ function literalSource(value) {
     !Array.isArray(source.edits) ||
     source.edits.length ||
     !source.params ||
-    Object.keys(source.params).length !== parameterKeys.length ||
+    Object.keys(source.params).some((key) => !allowedKeys.includes(key)) ||
     parameterKeys.some((key) => !Object.hasOwn(source.params, key))
   )
     throw Error('Macro prototype requires a literal Curve or Rectangle');
