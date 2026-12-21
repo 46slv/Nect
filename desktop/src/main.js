@@ -105,7 +105,7 @@ import { prepareImage, preflightImages, pngDimensions, rasterizeSVG } from './ra
 import { captureFocus, restoreFocus } from './focus.js';
 import { graphemeDeletionRange, graphemeMovementCorrection } from './grapheme-editing.js';
 import { textToolGroup } from './text-tool.js';
-import { capturePointer } from './pointer-capture.js';
+import { createInteractionLifecycle } from './interaction-lifecycle.js';
 import { handlePolar, polarHandleValue, commitHandlePolar } from './handle-polar.js';
 import {
   createRemapSnapshotGuard,
@@ -765,6 +765,7 @@ function openSearchPanel({
       if (closed) return;
       closed = true;
       pendingFontUpdate = null;
+      dialog.ownerDocument.defaultView?.removeEventListener('blur', resetOnWindowBlur);
       if (cancel) onCancel?.();
       dialog.close();
       dialog.remove();
@@ -799,18 +800,34 @@ function openSearchPanel({
     event.preventDefault();
     panel.close(true);
   });
-  dialog.addEventListener('compositionstart', () => {
-    composing = true;
-  });
-  dialog.addEventListener('compositionend', () => {
+  function finishLocalComposition() {
+    if (!composing) return;
     composing = false;
+    if (closed) return;
     resultPage = 0;
     if (pendingFontUpdate) {
       const update = pendingFontUpdate;
       pendingFontUpdate = null;
       updateFontItems(update.items, update.families);
     } else refresh();
+  }
+  function resetOnWindowBlur() {
+    finishLocalComposition();
+  }
+  dialog.addEventListener('compositionstart', () => {
+    composing = true;
   });
+  dialog.addEventListener('compositionend', finishLocalComposition);
+  // A missing compositionend must not leave the picker's local latch stuck
+  // after the search field or window loses focus.
+  dialog.addEventListener(
+    'focusout',
+    (event) => {
+      if (event.target === input) finishLocalComposition();
+    },
+    true,
+  );
+  dialog.ownerDocument.defaultView?.addEventListener('blur', resetOnWindowBlur);
   input.oninput = () => {
     if (!composing) {
       resultPage = 0;
@@ -1416,7 +1433,7 @@ async function preparedChange(
         sharedColors.editing ||
         numericInputDrafts.has(document.activeElement)
       )
-        needsRender = true;
+        lifecycle.markNeedsRender();
       else render();
       return null;
     }
@@ -1576,7 +1593,7 @@ const sessionOptions = {
       penDraft ||
       (drag && !drag.reservingGesture && (drag.type !== 'numeric' || drag.started)) ||
       wiring ||
-      composing
+      lifecycle.isTextComposing()
     ),
 };
 function asCompositionProject(value) {
@@ -1650,7 +1667,168 @@ let history = session.historyView,
   wiring = null,
   drag = null,
   penId = null,
-  penDraft = null;
+  penDraft = null,
+  space = false,
+  pointerActive = false,
+  needsRender = false,
+  pendingRender = null;
+const numericComposingInputs = new Set();
+// The interaction lifecycle is the single owner for global pointer, drag,
+// composition and scheduled-render state. Main keeps these lexical bindings as
+// stable bindings read by DOM tests and existing call sites; the lifecycle
+// adapter controls every transition through its methods.
+const interactionState = {
+  get drag() {
+    return drag;
+  },
+  set drag(value) {
+    drag = value;
+  },
+  get wiring() {
+    return wiring;
+  },
+  set wiring(value) {
+    wiring = value;
+  },
+  get penDraft() {
+    return penDraft;
+  },
+  set penDraft(value) {
+    penDraft = value;
+  },
+  get space() {
+    return space;
+  },
+  set space(value) {
+    space = value;
+  },
+  get pointerActive() {
+    return pointerActive;
+  },
+  set pointerActive(value) {
+    pointerActive = value;
+  },
+  get needsRender() {
+    return needsRender;
+  },
+  set needsRender(value) {
+    needsRender = value;
+  },
+  get pendingRender() {
+    return pendingRender;
+  },
+  set pendingRender(value) {
+    pendingRender = value;
+  },
+  get composing() {
+    return composing;
+  },
+  set composing(value) {
+    composing = value;
+  },
+  get composingTarget() {
+    return composingTarget;
+  },
+  set composingTarget(value) {
+    composingTarget = value;
+  },
+  get numericComposingInputs() {
+    return numericComposingInputs;
+  },
+};
+const lifecycle = createInteractionLifecycle({
+  doc: document,
+  win: window,
+  app,
+  state: interactionState,
+  notify: (text, bad) => notify(text, bad),
+  render: () => render(),
+  getState: () => ({ sessionId: session?.state?.sessionId ?? null, activeLayer, selected }),
+  setState: () => {},
+  isRenderProtected: () => numericInputDrafts.has(document.activeElement),
+  updateNavigation: () => updateNavigation(),
+  onCancel: (context) => cancelActiveInteraction(context),
+  hooks: {
+    onPointerDown: (event) => {
+      const title = event.target.closest?.('[data-rename-node], [data-select-layer]');
+      if (
+        lastNameClick &&
+        (!title ||
+          event.button !== 0 ||
+          event.shiftKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          lastNameClick.layerId !== (title.dataset.selectLayer || current().id) ||
+          lastNameClick.nodeId !== (title.dataset.renameNode || null))
+      )
+        lastNameClick = null;
+    },
+    onPointerCancel: () => {
+      pendingCanvasTextClick = null;
+      lastCanvasTextClick = null;
+      lastNameClick = null;
+    },
+    onWindowBlur: () => {
+      lastNameClick = null;
+    },
+    onGlobalCompositionCleared: () => updateLayerDeletionControls(),
+    onCompositionReset: () => {
+      updateLayerDeletionControls();
+    },
+  },
+});
+lifecycle.registerCompositionOwner('nameEdit', {
+  kind: 'text',
+  matches: (node) => !!node?.matches?.('[data-rename-name]'),
+  isComposing: () => !!nameEdit?.composing,
+  release: (target, windowBlur) => releaseNameEditComposition(windowBlur),
+});
+lifecycle.registerCompositionOwner('textDraft', {
+  kind: 'text',
+  matches: (node) => !!node?.matches?.('textarea[data-text]'),
+  isComposing: () => [...textDrafts.values()].some((draft) => draft.composition),
+  release: (target) => releaseTextDraftComposition(target),
+  releaseAll: (windowBlur) => {
+    if (!windowBlur) return false;
+    let released = false;
+    for (const el of app.querySelectorAll('textarea[data-text]'))
+      if (releaseTextDraftComposition(el)) released = true;
+    for (const [id, draft] of [...textDrafts]) {
+      if (!draft.composition) continue;
+      draft.composition = null;
+      draft.pendingCommit = false;
+      released = true;
+      try {
+        session.dispatch({
+          ...session.state,
+          type: 'cancel-text-draft',
+          payload: { draftId: draft.state.draftId },
+        });
+      } catch {}
+      textDrafts.delete(id);
+      textPreview = null;
+    }
+    return released;
+  },
+});
+lifecycle.registerCompositionOwner('osTextDraft', {
+  kind: 'text',
+  matches: (node) => !!node?.matches?.('textarea[data-os-text]'),
+  isComposing: () => [...osTextDrafts.values()].some((draft) => draft.composing),
+  release: (target) => releaseOsTextDraftComposition(target),
+  releaseAll: (windowBlur) => {
+    if (!windowBlur) return false;
+    let released = false;
+    for (const el of app.querySelectorAll('textarea[data-os-text]'))
+      if (releaseOsTextDraftComposition(el)) released = true;
+    for (const draft of osTextDrafts.values())
+      if (draft.composing) {
+        draft.composing = false;
+        released = true;
+      }
+    return released;
+  },
+});
 // Composition project History is the file/recovery unit. Switching the active
 // Composition does not change the saved project.
 let encodedSession = null,
@@ -1681,7 +1859,7 @@ const documents = new DocumentLifecycle({
       penDraft ||
       drag ||
       wiring ||
-      composing ||
+      lifecycle.isTextComposing() ||
       (nameEdit && (nameEdit.composing || nameEdit.value !== nameEdit.original)) ||
       session.hasTextComposition ||
       session.hasChangedTextDrafts ||
@@ -2282,33 +2460,14 @@ function notify(text, bad = false) {
     s.querySelector('.message').textContent = text;
   }
 }
-let pendingRender = null,
-  needsRender = false,
-  pointerActive = false;
 // Replacing a focused numeric input can emit a native change during removal.
 // Keep the real input alive from focus until commit/blur: number controls do not
 // expose their native selection, so replacement also loses select-all before
 // the first input event. Value restoration cannot restore either browser state.
 const numericInputDrafts = new WeakSet();
-// Numeric controls have no text-composition lifecycle. Track their IME state
-// per control so it can stop numeric gestures without freezing render().
-const numericComposingInputs = new Set();
-const numericCompositionTarget = (target) =>
-  !!target?.matches?.('input[type="number"], input[data-numeric-expression]');
-function pruneNumericComposing() {
-  for (const input of numericComposingInputs)
-    if (!input.isConnected) numericComposingInputs.delete(input);
-}
 const inputComposing = (input) =>
-  composing || (numericComposingInputs.has(input) && input.isConnected);
-const anyComposing = () => {
-  pruneNumericComposing();
-  return composing || numericComposingInputs.size > 0;
-};
-const textCompositionTarget = (target) =>
-  !!target?.matches?.(
-    'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], [contenteditable]:not([contenteditable="false"])',
-  );
+  lifecycle.isTextComposing() || lifecycle.isNumericComposing(input);
+const anyComposing = () => lifecycle.anyComposing();
 function releaseNameEditComposition(windowBlur = false) {
   if (!nameEdit?.composing) return false;
   const input = document.querySelector('[data-rename-name]');
@@ -2365,69 +2524,6 @@ function releaseOsTextDraftComposition(el) {
   if (needsRender) scheduleRender();
   return true;
 }
-function resetComposingAfterBlur(target, windowBlur = false) {
-  if (target) numericComposingInputs.delete(target);
-  const trackedComposition = (node) =>
-    !!node?.matches?.('textarea[data-text], textarea[data-os-text], [data-rename-name]');
-  const clearGlobalComposition = () => {
-    if (!composing) return;
-    composing = false;
-    composingTarget = null;
-    updateLayerDeletionControls();
-    if (needsRender) scheduleRender();
-  };
-  // Release the global latch before owner cleanup so a pending commit or rename
-  // is not rejected as GESTURE_ACTIVE by Session.busy().
-  if (
-    composing &&
-    (trackedComposition(target) ||
-      (windowBlur && trackedComposition(document.activeElement)) ||
-      (!windowBlur && target === composingTarget))
-  )
-    clearGlobalComposition();
-  let released = releaseNameEditComposition(windowBlur);
-  if (releaseTextDraftComposition(target)) released = true;
-  if (releaseOsTextDraftComposition(target)) released = true;
-  if (windowBlur) {
-    for (const el of app.querySelectorAll('textarea[data-text]'))
-      if (releaseTextDraftComposition(el)) released = true;
-    for (const el of app.querySelectorAll('textarea[data-os-text]'))
-      if (releaseOsTextDraftComposition(el)) released = true;
-    // A draft whose control was replaced must not retain a composition latch.
-    for (const [id, draft] of [...textDrafts]) {
-      if (!draft.composition) continue;
-      draft.composition = null;
-      draft.pendingCommit = false;
-      released = true;
-      try {
-        session.dispatch({
-          ...session.state,
-          type: 'cancel-text-draft',
-          payload: { draftId: draft.state.draftId },
-        });
-      } catch {}
-      textDrafts.delete(id);
-      textPreview = null;
-    }
-    for (const draft of osTextDrafts.values())
-      if (draft.composing) {
-        draft.composing = false;
-        released = true;
-      }
-  }
-  if (!composing) return;
-  const forceTextTargetReset =
-    released ||
-    trackedComposition(target) ||
-    (windowBlur && trackedComposition(document.activeElement));
-  if (
-    windowBlur
-      ? textCompositionTarget(document.activeElement) && !forceTextTargetReset
-      : target !== composingTarget
-  )
-    return;
-  clearGlobalComposition();
-}
 const remapOutputEdited = new WeakSet();
 const tabSelectedNumericInputs = new WeakSet();
 let restoringControlFocus = false;
@@ -2480,41 +2576,11 @@ app.addEventListener('focusout', (event) => {
         input.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
   numericInputDrafts.delete(event.target);
-  resetComposingAfterBlur(event.target);
+  lifecycle.resetCompositionAfterBlur(event.target);
   if (needsRender) scheduleRender();
 });
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    pointerActive = true;
-    const title = event.target.closest?.('[data-rename-node], [data-select-layer]');
-    if (
-      lastNameClick &&
-      (!title ||
-        event.button !== 0 ||
-        event.shiftKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        lastNameClick.layerId !== (title.dataset.selectLayer || current().id) ||
-        lastNameClick.nodeId !== (title.dataset.renameNode || null))
-    )
-      lastNameClick = null;
-  },
-  true,
-);
-function resetPointerActive() {
-  pointerActive = false;
-  if (needsRender) scheduleRender();
-}
-for (const event of ['pointerup', 'pointercancel'])
-  document.addEventListener(event, resetPointerActive, true);
 function scheduleRender() {
-  needsRender = true;
-  if (pendingRender === null)
-    pendingRender = setTimeout(() => {
-      pendingRender = null;
-      if (!pointerActive && !numericInputDrafts.has(document.activeElement)) render();
-    }, 0);
+  lifecycle.scheduleRender();
 }
 function commandChange(
   type,
@@ -2878,9 +2944,7 @@ function resetTransient() {
   pendingCanvasTextClick = null;
   editorPicker?.close(true);
   discardPenDraft();
-  composing = false;
-  composingTarget = null;
-  for (const input of [...numericComposingInputs]) numericComposingInputs.delete(input);
+  lifecycle.resetCompositionState();
   nameEdit = null;
   lastNameClick = null;
   stopGraphDrag();
@@ -2910,10 +2974,7 @@ function resetTransient() {
   textDrafts.clear();
   textRanges.clear();
   closeEditorDialog(document.querySelector('.character-choice'));
-  drag = null;
-  const oldWire = wiring;
-  wiring = null;
-  releaseWirePointer(oldWire);
+  lifecycle.resetAll();
   penId = null;
 }
 // Presentation scopes reject detached or revision-stale controls without adding model state.
@@ -3013,7 +3074,7 @@ function startRepeaterAngle(control, event) {
   if (!context) return;
   const gesture = beginGraphGesture(context.target);
   if (!gesture) return;
-  drag = {
+  lifecycle.beginDrag({
     type: 'repeater-angle',
     capture: control,
     pointerId: event.pointerId,
@@ -3023,9 +3084,9 @@ function startRepeaterAngle(control, event) {
     original: context.q.value,
     angle: angleDialPointer(control.getBoundingClientRect(), [event.clientX, event.clientY]),
     delta: 0,
-  };
+  });
   control.classList.add('scrubbing');
-  if (!capturePointer(control, event.pointerId)) cancelInteraction();
+  if (!lifecycle.capturePointer(control, event.pointerId)) cancelInteraction();
 }
 function repeaterAnglePresentationAdapters(control) {
   const field = control.closest('.field'),
@@ -4155,7 +4216,7 @@ function alignSelectedPoints(nodeId, token, action, type = 'align-points', spaci
       throw Error(`${label} cancelled: selection or revision changed`);
     if (
       navigationBusy() ||
-      composing ||
+      anyComposing() ||
       penDraft ||
       session.hasGesture ||
       session.hasTextComposition
@@ -4567,7 +4628,7 @@ function revealActivePointRow() {
 }
 function refreshPointPanels() {
   // Do not rebuild the stage or disturb an active numeric/IME edit.
-  if (composing) return;
+  if (anyComposing()) return;
   syncRemapSelection();
   const result = evaluate(
     current(),
@@ -5611,7 +5672,7 @@ function refreshNodeControlInspector(afterFocus = false) {
       setTimeout(() => refreshNodeControlInspector(true), 0);
       return;
     }
-    if (composing) {
+    if (anyComposing()) {
       active.addEventListener(
         'compositionend',
         () => setTimeout(() => refreshNodeControlInspector(true), 0),
@@ -5805,7 +5866,7 @@ function layerPanelRows(doc) {
 function render(resetView = false, artworkResolution = null, graphScrollOverride = null) {
   syncRemapSelection();
   if (closeFinalizing) {
-    needsRender = true;
+    lifecycle.markNeedsRender();
     return;
   }
   keyColorRecipePanel.reconcile();
@@ -5828,15 +5889,11 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
     (variableAction.owner !== session || variableAction.revision !== session.state.expectedRevision)
   )
     cancelVariableAction();
-  if (composing || nameEdit?.composing) {
-    needsRender = true;
+  if (lifecycle.isTextComposing() || nameEdit?.composing) {
+    lifecycle.markNeedsRender();
     return;
   }
-  needsRender = false;
-  if (pendingRender !== null) {
-    clearTimeout(pendingRender);
-    pendingRender = null;
-  }
+  lifecycle.clearRenderRequest();
   if (drag?.type === 'graph-overview') cancelInteraction();
   graphOverviewObserver?.disconnect();
   const svgPartInput = svgPartPick ? app.querySelector('#svg-part-file') : null;
@@ -6031,7 +6088,7 @@ function render(resetView = false, artworkResolution = null, graphScrollOverride
   const svgPrecision = app.querySelector('#svg-export-precision');
   if (svgPrecision) svgPrecision.value = svgExportPrecision;
   workspacePanels.attach(app);
-  pruneNumericComposing();
+  lifecycle.pruneNumericComposing();
   prepareNumericInputs(app, result);
   for (const row of app.querySelectorAll('.layer[data-layer]')) row.tabIndex = 0;
   for (const menu of app.querySelectorAll('.layer-menu'))
@@ -6487,7 +6544,7 @@ function captureArtworkPointer(event, capture) {
   drag.startClient = [event.clientX, event.clientY];
   drag.pointerId = event.pointerId;
   drag.capture = capture;
-  if (!capturePointer(capture, event.pointerId)) {
+  if (!lifecycle.capturePointer(capture, event.pointerId)) {
     cancelInteraction();
     return false;
   }
@@ -7166,7 +7223,7 @@ function beginTangentCircleDrag(event, handle, stage) {
   const rows = tangentCanvasRows(node, renderEvaluation);
   const row = rows.find((item) => item.id === id);
   if (!row) return;
-  drag = {
+  lifecycle.beginDrag({
     type: 'tangent-circle',
     pointerId: event.pointerId,
     capture: stage,
@@ -7176,8 +7233,8 @@ function beginTangentCircleDrag(event, handle, stage) {
     row,
     others: rows.filter((item) => item.evaluated && item.id !== id),
     kind,
-  };
-  if (!capturePointer(stage, event.pointerId)) cancelInteraction();
+  });
+  if (!lifecycle.capturePointer(stage, event.pointerId)) cancelInteraction();
 }
 
 function moveTangentCircle(event) {
@@ -8486,7 +8543,7 @@ app.addEventListener(
     if (
       event.key !== 'Escape' ||
       event.isComposing ||
-      composing ||
+      lifecycle.isTextComposing() ||
       !sourcePicker ||
       !event.target.closest?.('.source-navigation')
     )
@@ -8780,7 +8837,7 @@ app.addEventListener(
 app.addEventListener(
   'keydown',
   (event) => {
-    if (event.isComposing || event.keyCode === 229 || composing) return;
+    if (event.isComposing || event.keyCode === 229 || lifecycle.isTextComposing()) return;
     const control = event.target.closest?.(
       '#add-node, [data-change-font], [data-font], [data-character-style="font"]',
     );
@@ -8806,7 +8863,7 @@ document.addEventListener(
       event.repeat ||
       event.isComposing ||
       event.keyCode === 229 ||
-      composing ||
+      lifecycle.isTextComposing() ||
       editingControl(event.target) ||
       event.target.closest('dialog')
     )
@@ -9227,11 +9284,7 @@ function restorePenSelection(state) {
 }
 function releasePenPointer() {
   if (drag?.type !== 'pen') return;
-  const old = drag;
-  drag = null;
-  if (old.capture?.hasPointerCapture?.(old.pointerId))
-    old.capture.releasePointerCapture(old.pointerId);
-  pointerActive = false;
+  lifecycle.endDrag('pen-release');
   snapMatches = [];
 }
 function discardPenDraft() {
@@ -9243,7 +9296,7 @@ function discardPenDraft() {
     type: 'cancel-gesture',
     payload: { gestureId: penDraft.token.gestureId },
   });
-  penDraft = null;
+  lifecycle.endPenDraft();
   penId = null;
   restorePenSelection(prior);
 }
@@ -9283,14 +9336,14 @@ function startPenContinuation(n, pointId, contourId) {
   const layer = session
     .previewSnapshot(result.gestureId)
     .document.layers.find((l) => l.id === result.layerId);
-  penDraft = {
+  lifecycle.beginPenDraft({
     layer,
     priorUI,
     token: result,
     resuming: true,
     matrix: context?.matrix || [1, 0, 0, 1, 0, 0],
     closingPointId: result.closingPointId,
-  };
+  });
   penId = result.nodeId;
   activeLayer = layer.id;
   selected = penId;
@@ -9314,7 +9367,7 @@ function finishPenDraft(closed = false, redraw = true) {
   } else {
     try {
       const created = penCommand('commit-pen', { closed });
-      penDraft = null;
+      lifecycle.endPenDraft();
       penId = null;
       tool = 'select';
       if (draft.resuming) {
@@ -10696,22 +10749,22 @@ function moveSelectionForFolder(folderId, out = false, direction = null) {
   }
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
-    if (!composing) closeDialog();
+    if (!lifecycle.isTextComposing()) closeDialog();
   });
   dialog.addEventListener('keydown', (event) => {
     if (
-      (composing || event.isComposing || event.keyCode === 229) &&
+      (lifecycle.isTextComposing() || event.isComposing || event.keyCode === 229) &&
       ['Enter', 'Escape'].includes(event.key)
     )
       event.preventDefault();
   });
   dialog.addEventListener('close', finishDialog);
   dialog.querySelector('[data-cancel]').addEventListener('click', () => {
-    if (!composing) closeDialog();
+    if (!lifecycle.isTextComposing()) closeDialog();
   });
   dialog.querySelector('form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (event.isComposing || composing) return;
+    if (event.isComposing || lifecycle.isTextComposing()) return;
     try {
       committed = commit(dialog).changed;
       closeDialog();
@@ -11072,7 +11125,7 @@ function deleteCompositionDialog() {
   dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
   dialog.querySelector('form').addEventListener('submit', (event) => {
     event.preventDefault();
-    if (event.isComposing || composing) return;
+    if (event.isComposing || lifecycle.isTextComposing()) return;
     try {
       if (
         session !== owner ||
@@ -12713,7 +12766,7 @@ async function commitOsText(nodeId, value, settings = {}) {
   const n = current().nodes.find((n) => n.id === nodeId && n.osFont);
   if (!n || !desktop || n.locked || current().locked) return;
   let draft = osTextDrafts.get(nodeId);
-  if (draft?.pending || draft?.composing || composing) return;
+  if (draft?.pending || draft?.composing || lifecycle.isTextComposing()) return;
   const settingsOnly = !draft && value === n.text && Object.keys(settings).length > 0;
   if (value === n.text && !Object.keys(settings).length) {
     osTextDrafts.delete(nodeId);
@@ -12993,7 +13046,7 @@ function beginCanvasTextEdit(layerId, event) {
     event.stopPropagation();
     editor.focus({ preventScroll: true });
     selectAt(event, event.shiftKey);
-    capturePointer(editor, event.pointerId);
+    lifecycle.capturePointer(editor, event.pointerId, { cancel: false });
   };
   editor.onpointermove = (event) => {
     if (!editor.hasPointerCapture(event.pointerId)) return;
@@ -13001,7 +13054,7 @@ function beginCanvasTextEdit(layerId, event) {
     selectAt(event, true);
   };
   editor.onpointerup = (event) => {
-    if (editor.hasPointerCapture(event.pointerId)) editor.releasePointerCapture(event.pointerId);
+    lifecycle.releasePointer(editor, event.pointerId);
     event.stopPropagation();
   };
   editor.onselect = editor.onkeyup = () => updateCanvas(true);
@@ -13302,7 +13355,10 @@ app.addEventListener('beforeinput', (e) => {
       start: el.selectionStart,
       end: el.selectionEnd,
       inputType: e.inputType,
-      composing: composing || e.isComposing || !!textDrafts.get(el.dataset.text)?.composition,
+      composing:
+        lifecycle.isTextComposing() ||
+        e.isComposing ||
+        !!textDrafts.get(el.dataset.text)?.composition,
     });
     // Extend only unsafe deletions; keep native input and its Undo history.
     if (
@@ -13341,7 +13397,7 @@ function settleNativeTextMovement(el) {
     !before ||
     !el.isConnected ||
     el.value !== before.raw ||
-    composing ||
+    lifecycle.isTextComposing() ||
     textDrafts.get(el.dataset.text)?.composition
   )
     return;
@@ -13366,7 +13422,7 @@ app.addEventListener('keydown', (e) => {
     e.defaultPrevented ||
     e.isComposing ||
     e.keyCode === 229 ||
-    composing ||
+    lifecycle.isTextComposing() ||
     textDrafts.get(el.dataset.text)?.composition ||
     e.ctrlKey ||
     e.metaKey ||
@@ -13470,8 +13526,7 @@ app.addEventListener('compositionstart', (e) => {
     return;
   }
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
-    composing = true;
-    composingTarget = e.target;
+    lifecycle.beginComposition(e.target, 'text');
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -13504,8 +13559,7 @@ app.addEventListener('compositionstart', (e) => {
 });
 app.addEventListener('compositionend', (e) => {
   if (e.target.dataset.text && variableNode(e.target.dataset.text)) {
-    composing = false;
-    composingTarget = null;
+    lifecycle.endComposition(e.target);
     return;
   }
   if (e.target.matches('[data-rename-name]')) {
@@ -13975,7 +14029,7 @@ app.addEventListener('change', async (e) => {
     return;
   }
   if (d.text && variableNode(d.text)) {
-    if (composing || e.isComposing) return;
+    if (lifecycle.isTextComposing() || e.isComposing) return;
     await preparedChange('set-text-content', { nodeId: d.text, text: el.value }, 'Text updated');
     return;
   }
@@ -14458,7 +14512,7 @@ function beginDirectMarquee(e, reason) {
   }
   capture.append(overlay);
   canvas.append(guides);
-  drag = {
+  lifecycle.beginDrag({
     ...source,
     type: 'direct-marquee',
     capture,
@@ -14480,8 +14534,8 @@ function beginDirectMarquee(e, reason) {
     started: false,
     ids: [],
     reason,
-  };
-  if (!capturePointer(capture, e.pointerId)) {
+  });
+  if (!lifecycle.capturePointer(capture, e.pointerId)) {
     cancelInteraction();
     return false;
   }
@@ -14575,7 +14629,7 @@ function beginCanvasMarquee(e, capture) {
   }
   capture.append(overlay);
   canvas.append(guides);
-  drag = {
+  lifecycle.beginDrag({
     type: 'canvas-marquee',
     capture,
     canvas,
@@ -14594,8 +14648,8 @@ function beginCanvasMarquee(e, capture) {
     viewport: capture.getBoundingClientRect(),
     started: false,
     ids: [],
-  };
-  if (!capturePointer(capture, e.pointerId)) cancelInteraction();
+  });
+  if (!lifecycle.capturePointer(capture, e.pointerId)) cancelInteraction();
 }
 function moveCanvasMarquee(e, d = drag) {
   if (!canvasMarqueeCurrent(d)) return false;
@@ -14643,7 +14697,6 @@ function finishCanvasMarquee(d, e) {
   render();
   document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
 }
-let space = false;
 const editingControl = (target) =>
   target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
 function navigationExcluded(target) {
@@ -14655,22 +14708,13 @@ function navigationBusy(includeJoystick = true) {
     keyerInputPicker ||
     drag ||
     wiring ||
-    anyComposing() ||
-    nameEdit?.composing ||
-    [...textDrafts.values()].some((d) => d.composition)
+    anyComposing()
   );
 }
 app.addEventListener(
   'compositionstart',
   (event) => {
-    if (numericCompositionTarget(event.target)) {
-      numericComposingInputs.add(event.target);
-      updateNavigation();
-      return;
-    }
-    composing = true;
-    composingTarget = event.target;
-    space = false;
+    lifecycle.beginComposition(event.target);
     updateNavigation();
   },
   true,
@@ -14701,14 +14745,8 @@ app.addEventListener(
 app.addEventListener(
   'compositionend',
   (event) => {
-    if (numericCompositionTarget(event.target) || numericComposingInputs.delete(event.target)) {
-      numericComposingInputs.delete(event.target);
-      updateNavigation();
-      if (needsRender) scheduleRender();
-      return;
-    }
-    composing = false;
-    composingTarget = null;
+    lifecycle.endComposition(event.target);
+    updateNavigation();
     updateLayerDeletionControls();
     if (needsRender) scheduleRender();
   },
@@ -14719,14 +14757,13 @@ let graphFrame = null;
 function stopGraphDrag() {
   if (graphFrame !== null) window.cancelAnimationFrame(graphFrame);
   graphFrame = null;
-  if (drag?.capture?.hasPointerCapture?.(drag.pointerId))
-    drag.capture.releasePointerCapture(drag.pointerId);
+  lifecycle.releasePointer(drag?.capture, drag?.pointerId);
 }
 function captureGraphPointer(e) {
   drag.pointerId = e.pointerId;
   drag.capture = document.querySelector('.graph-scroll');
   drag.capture.focus({ preventScroll: true });
-  if (!capturePointer(drag.capture, e.pointerId)) {
+  if (!lifecycle.capturePointer(drag.capture, e.pointerId)) {
     cancelInteraction();
     return false;
   }
@@ -14734,12 +14771,11 @@ function captureGraphPointer(e) {
 }
 function captureWirePointer(e) {
   const viewport = document.querySelector('.graph-scroll');
-  if (capturePointer(viewport, e.pointerId) && viewport.hasPointerCapture?.(e.pointerId))
+  if (
+    lifecycle.capturePointer(viewport, e.pointerId) &&
+    lifecycle.hasNativePointerCapture(viewport, e.pointerId)
+  )
     wiring.capture = viewport;
-}
-function releaseWirePointer(wire) {
-  if (wire?.capture?.hasPointerCapture?.(wire.pointerId))
-    wire.capture.releasePointerCapture(wire.pointerId);
 }
 function restoreMarqueeSelection(state) {
   restorePenSelection(state);
@@ -14912,6 +14948,9 @@ function graphAutoPan(time) {
   if (wiring || drag?.type === 'node') graphFrame = requestAnimationFrame(graphAutoPan);
 }
 function cancelInteraction(renderView = true) {
+  return lifecycle.cancelInteraction('cancel', { render: renderView });
+}
+function cancelActiveInteraction({ reason = 'cancel', render: renderView = true } = {}) {
   clearMeasureDrag();
   clearMeasureHover();
   if (drag?.type === 'pen') {
@@ -14928,7 +14967,7 @@ function cancelInteraction(renderView = true) {
     releasePenPointer();
     if (discarded) {
       const prior = penDraft.priorUI;
-      penDraft = null;
+      lifecycle.endPenDraft();
       penId = null;
       restorePenSelection(prior);
     }
@@ -14941,29 +14980,20 @@ function cancelInteraction(renderView = true) {
     document.querySelector('.canvas-stage').focus({ preventScroll: true });
     return;
   }
-  if (!drag && !wiring) {
-    resetPointerActive();
-    return;
-  }
+  if (!drag && !wiring) return;
   if (drag?.type === 'graph-overview') {
-    const old = drag;
-    drag = null;
-    pointerActive = false;
+    const old = lifecycle.endDrag(reason);
     const viewport = document.querySelector('.graph-scroll');
     viewport.scrollLeft = old.scroll[0];
     viewport.scrollTop = old.scroll[1];
-    if (old.capture.hasPointerCapture?.(old.pointerId))
-      old.capture.releasePointerCapture(old.pointerId);
     updateNavigation();
     return;
   }
   const old = drag;
-  const wire = wiring;
   if (old?.type === 'text-wrap-resize' && old.wrapFrame !== null)
     window.cancelAnimationFrame(old.wrapFrame);
-  drag = null;
-  wiring = null;
-  releaseWirePointer(wire);
+  lifecycle.endDrag(reason);
+  lifecycle.endWiring(reason);
   if (old?.type === 'canvas-marquee') {
     if (canvasMarqueeCurrent(old)) {
       restoreMarqueeSelection(old.beforeUI);
@@ -14981,8 +15011,6 @@ function cancelInteraction(renderView = true) {
   if (old?.type === 'graph-marquee') restoreMarqueeSelection(old.beforeUI);
   if (graphFrame !== null) window.cancelAnimationFrame(graphFrame);
   graphFrame = null;
-  if (old?.capture?.hasPointerCapture?.(old.pointerId))
-    old.capture.releasePointerCapture(old.pointerId);
   if (old?.gesture)
     session.dispatch({
       ...session.state,
@@ -14991,9 +15019,7 @@ function cancelInteraction(renderView = true) {
     });
   if (old?.behavior) old.behavior.cancel();
   old?.capture?.classList.remove('scrubbing');
-  pointerActive = false;
   snapMatches = [];
-  wiring = null;
   if (renderView) render();
 }
 function zoomGraph(next, clientX, clientY) {
@@ -15194,23 +15220,6 @@ app.addEventListener(
   },
   { passive: false },
 );
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  if (drag?.type === 'graph-overview') cancelInteraction();
-  resetPointerActive();
-});
-window.addEventListener('blur', () => {
-  lastNameClick = null;
-  space = false;
-  cancelInteraction();
-  resetPointerActive();
-  numericComposingInputs.clear();
-  resetComposingAfterBlur(document.activeElement, true);
-  updateNavigation();
-});
-app.addEventListener('lostpointercapture', (e) => {
-  if (drag?.pointerId === e.pointerId || wiring?.pointerId === e.pointerId) cancelInteraction();
-});
 app.addEventListener('dragstart', (event) => {
   // A claimed numeric gesture must not turn selected digits into a native text drop.
   if (drag?.behavior && event.target.closest?.('input') === drag.capture) event.preventDefault();
@@ -15283,17 +15292,17 @@ app.addEventListener('pointerdown', (e) => {
     const v = geometry.viewport;
     const inside =
       point[0] >= v.x && point[0] <= v.x + v.width && point[1] >= v.y && point[1] <= v.y + v.height;
-    drag = {
+    lifecycle.beginDrag({
       type: 'graph-overview',
       capture: overview,
       pointerId: e.pointerId,
       bounds: geometry.bounds,
       scroll: [viewport.scrollLeft, viewport.scrollTop],
       offset: inside ? [point[0] - v.x, point[1] - v.y] : [v.width / 2, v.height / 2],
-    };
+    });
     overview.focus({ preventScroll: true });
-    if (!capturePointer(overview, e.pointerId)) {
-      drag = null;
+    if (!lifecycle.capturePointer(overview, e.pointerId)) {
+      lifecycle.endDrag('capture-failed');
       return;
     }
     moveGraphOverview(e);
@@ -15307,7 +15316,7 @@ app.addEventListener('pointerdown', (e) => {
       hitRect = numeric.getBoundingClientRect();
     if (binding && !binding.valid()) return;
     if (binding && (!hitRect.width || e.clientX < hitRect.right - 18)) {
-      drag = {
+      lifecycle.beginDrag({
         type: 'numeric',
         binding,
         behavior: createNumericControlBehavior(binding),
@@ -15316,17 +15325,17 @@ app.addEventListener('pointerdown', (e) => {
         pointerId: e.pointerId,
         startX: e.clientX,
         started: false,
-      };
+      });
       return;
     }
   }
 
   if (graphPan) {
-    drag = {
+    lifecycle.beginDrag({
       type: 'graph-pan',
       start: [e.clientX, e.clientY],
       scroll: [viewport.scrollLeft, viewport.scrollTop],
-    };
+    });
     viewport.focus({ preventScroll: true });
     if (!captureGraphPointer(e)) return;
     updateNavigation();
@@ -15342,14 +15351,14 @@ app.addEventListener('pointerdown', (e) => {
     !penDraft
   ) {
     viewport.focus({ preventScroll: true });
-    drag = {
+    lifecycle.beginDrag({
       type: 'graph-marquee',
       start: [e.clientX, e.clientY],
       startWorld: graphPoint(e.clientX, e.clientY),
       additive: e.shiftKey,
       beforeUI: selectionSnapshot(true),
       started: false,
-    };
+    });
     if (!captureGraphPointer(e)) return;
     e.preventDefault();
     return;
@@ -15360,15 +15369,15 @@ app.addEventListener('pointerdown', (e) => {
   if (stage && !control && !navigationBusy() && (e.button === 1 || (e.button === 0 && space))) {
     // View navigation takes priority over guides, shapes and Pen, including after zoom.
     canvasFit = false;
-    drag = {
+    lifecycle.beginDrag({
       type: 'pan',
       start: [e.clientX, e.clientY],
       original: [...pan],
       pointerId: e.pointerId,
       capture: stage,
-    };
+    });
     stage.focus({ preventScroll: true });
-    if (!capturePointer(stage, e.pointerId)) {
+    if (!lifecycle.capturePointer(stage, e.pointerId)) {
       cancelInteraction();
       updateNavigation();
       return;
@@ -15446,7 +15455,7 @@ app.addEventListener('pointerdown', (e) => {
         lines: next.layout.lines,
         writingMode: next.n.writingMode,
       });
-    drag = {
+    lifecycle.beginDrag({
       type: 'character',
       toggleOnClick: toggleOnClick ? hit : null,
       nodeId: next.n.id,
@@ -15460,8 +15469,8 @@ app.addEventListener('pointerdown', (e) => {
       before: cloneDocument(history.doc),
       pointerId: e.pointerId,
       capture,
-    };
-    if (!capturePointer(capture, e.pointerId)) {
+    });
+    if (!lifecycle.capturePointer(capture, e.pointerId)) {
       cancelInteraction();
       return;
     }
@@ -15477,14 +15486,14 @@ app.addEventListener('pointerdown', (e) => {
       port = socket.dataset.sourcePort;
     if (current().locked) return;
     document.querySelector('.graph-scroll').focus({ preventScroll: true });
-    wiring = {
+    lifecycle.beginWiring({
       source: id,
       port,
       pointer: [e.clientX, e.clientY],
       pointerId: e.pointerId,
       envelope: session.state,
       layerId: current().id,
-    };
+    });
     document.querySelectorAll('.graph .field').forEach((f) =>
       f.classList.toggle(
         'compatible',
@@ -15516,7 +15525,7 @@ app.addEventListener('pointerdown', (e) => {
     );
     if (current().locked || q.locked) return;
     document.querySelector('.graph-scroll').focus({ preventScroll: true });
-    wiring = {
+    lifecycle.beginWiring({
       disconnect: true,
       envelope: session.state,
       layerId: current().id,
@@ -15524,7 +15533,7 @@ app.addEventListener('pointerdown', (e) => {
       key: f.dataset.key,
       pointer: [e.clientX, e.clientY],
       pointerId: e.pointerId,
-    };
+    });
     drawWires();
     captureWirePointer(e);
     graphFrame = requestAnimationFrame(graphAutoPan);
@@ -15532,7 +15541,7 @@ app.addEventListener('pointerdown', (e) => {
     return;
   }
   if (e.target.closest('.splitter')) {
-    drag = { type: 'split', startY: e.clientY, height: graphHeight };
+    lifecycle.beginDrag({ type: 'split', startY: e.clientY, height: graphHeight });
     e.preventDefault();
     return;
   }
@@ -15563,7 +15572,7 @@ app.addEventListener('pointerdown', (e) => {
       nodeIds: [...selection],
     });
     if (!gesture) return;
-    drag = {
+    lifecycle.beginDrag({
       type: 'node',
       snapBypass: e.ctrlKey || e.metaKey,
       shiftKey: e.shiftKey,
@@ -15588,7 +15597,7 @@ app.addEventListener('pointerdown', (e) => {
         position: [...current().nodes.find((n) => n.id === id).position],
       })),
       gesture,
-    };
+    });
     if (!captureGraphPointer(e)) return;
     document
       .querySelectorAll('.node')
@@ -15606,13 +15615,13 @@ app.addEventListener('pointerdown', (e) => {
       nodeId: resized.dataset.id,
     });
     if (!gesture) return;
-    drag = {
+    lifecycle.beginDrag({
       type: 'resize',
       id: resized.dataset.id,
       startX: e.clientX,
       width: resized.offsetWidth,
       gesture,
-    };
+    });
     if (!captureGraphPointer(e)) return;
     e.preventDefault();
     return;
@@ -15647,7 +15656,7 @@ app.addEventListener('pointerdown', (e) => {
         screen && Number.isFinite(screen.x) && Number.isFinite(screen.y)
           ? [e.clientX - screen.x, e.clientY - screen.y]
           : [0, 0];
-    drag = {
+    lifecycle.beginDrag({
       type: 'gradient-handle',
       kind: handle.kind,
       key: handle.key,
@@ -15668,8 +15677,8 @@ app.addEventListener('pointerdown', (e) => {
       pointerId: e.pointerId,
       capture: stage,
       started: false,
-    };
-    if (!capturePointer(stage, e.pointerId)) {
+    });
+    if (!lifecycle.capturePointer(stage, e.pointerId)) {
       cancelInteraction();
       return;
     }
@@ -15696,7 +15705,7 @@ app.addEventListener('pointerdown', (e) => {
       notify(handle.reason || resolved.reason || 'Corner radius is read-only', true);
       return;
     }
-    drag = {
+    lifecycle.beginDrag({
       type: 'corner-handle',
       corner: cornerId,
       nodeId: resolved.nodeId,
@@ -15714,8 +15723,8 @@ app.addEventListener('pointerdown', (e) => {
       pointerId: e.pointerId,
       capture: stage,
       started: false,
-    };
-    if (!capturePointer(stage, e.pointerId)) {
+    });
+    if (!lifecycle.capturePointer(stage, e.pointerId)) {
       cancelInteraction();
       return;
     }
@@ -15821,14 +15830,14 @@ app.addEventListener('pointerdown', (e) => {
       render();
       return;
     }
-    drag = {
+    lifecycle.beginDrag({
       type: 'guide',
       id: guideId,
       axis: g.axis === 'x' ? 0 : 1,
       original: g.position,
       start: canvasPoint(e),
       before: cloneDocument(history.doc),
-    };
+    });
     e.preventDefault();
     updateCanvas();
     return;
@@ -15879,7 +15888,7 @@ app.addEventListener('pointerdown', (e) => {
           max = Math.max(...bounds.map((b) => b[axis][2]));
         return [min, (min + max) / 2, max];
       });
-    drag = {
+    lifecycle.beginDrag({
       type: 'artwork',
       target,
       selectionBefore: selectionSnapshot(),
@@ -15888,7 +15897,7 @@ app.addEventListener('pointerdown', (e) => {
       started: false,
       anchors: b.map((axis) => [...axis]),
       before: cloneDocument(history.doc),
-    };
+    });
     captureArtworkPointer(e, capture);
     e.preventDefault();
     return;
@@ -15900,7 +15909,7 @@ app.addEventListener('pointerdown', (e) => {
     // Only the explicitly selected source stage is an editable target. Never
     // infer an owner from the painted final output or a generated point ID.
     if (selection.size === 1 && selection.has(n.id) && outputType(n) === 'Path') {
-      if (document.querySelector('dialog[open]') || composing) return;
+      if (document.querySelector('dialog[open]') || anyComposing()) return;
       try {
         stage.focus({ preventScroll: true });
         const path =
@@ -15949,7 +15958,7 @@ app.addEventListener('pointerdown', (e) => {
               throw Error(
                 'Point insertion is unavailable because this source feeds retained Path Remap edits: topology changes can suspend or alter them. No edits were rebound.',
               );
-            drag = {
+            lifecycle.beginDrag({
               type: 'path-insert',
               payload: {
                 layerId: current().id,
@@ -15963,7 +15972,7 @@ app.addEventListener('pointerdown', (e) => {
               startClient: [e.clientX, e.clientY],
               position: segment.position,
               cancelled: false,
-            };
+            });
             if (!captureArtworkPointer(e, stage)) return;
             updateCanvas(true);
             notify(
@@ -16045,7 +16054,7 @@ app.addEventListener('pointerdown', (e) => {
           layer = session
             .previewSnapshot(result.gestureId)
             .document.layers.find((l) => l.id === result.layerId);
-        penDraft = { layer, priorUI, token: result };
+        lifecycle.beginPenDraft({ layer, priorUI, token: result });
         token = result;
         penId = layer.nodes[0].id;
         activeLayer = layer.id;
@@ -16056,7 +16065,7 @@ app.addEventListener('pointerdown', (e) => {
       } else {
         token = penCommand('append-pen-point', { position: authored });
       }
-      drag = {
+      lifecycle.beginDrag({
         type: 'pen',
         pointId: token.pointId,
         nodeId: penId,
@@ -16065,12 +16074,12 @@ app.addEventListener('pointerdown', (e) => {
         directionOrigin: pos,
         startClient: [e.clientX, e.clientY],
         pointerId: e.pointerId,
-      };
+      });
       render();
       const capture = document.querySelector('.canvas-stage');
       drag.capture = capture;
       capture.focus({ preventScroll: true });
-      if (!capturePointer(capture, e.pointerId)) {
+      if (!lifecycle.capturePointer(capture, e.pointerId)) {
         cancelInteraction();
         return;
       }
@@ -16094,7 +16103,7 @@ app.addEventListener('pointerdown', (e) => {
     n = selectedNode();
   const pathUnit = e.target.closest('[data-path-unit-move]')?.dataset.pathUnitMove;
   if (pathUnit && n?.type === 'Multi Path') {
-    drag = {
+    lifecycle.beginDrag({
       type: 'path-unit',
       matrix: directPointContext(n)?.matrix,
       nodeId: n.id,
@@ -16102,7 +16111,7 @@ app.addEventListener('pointerdown', (e) => {
       start: pos,
       before: cloneDocument(history.doc),
       started: false,
-    };
+    });
     if (!captureArtworkPointer(e, stage)) return;
     e.preventDefault();
     return;
@@ -16122,7 +16131,7 @@ app.addEventListener('pointerdown', (e) => {
     )
       return;
     const source = current().nodes.find((n) => n.id === context.nodeId);
-    drag = {
+    lifecycle.beginDrag({
       type: 'text-wrap-resize',
       nodeId: source.id,
       layerId: context.layerId,
@@ -16140,7 +16149,7 @@ app.addEventListener('pointerdown', (e) => {
       pendingWidth: null,
       wrapFrame: null,
       started: false,
-    };
+    });
     captureArtworkPointer(e, capture);
     return;
   }
@@ -16157,7 +16166,7 @@ app.addEventListener('pointerdown', (e) => {
       notify('Dimension is locked or driven by an input', true);
       return;
     }
-    drag = {
+    lifecycle.beginDrag({
       type: 'object-resize',
       nodeId: n.id,
       handle,
@@ -16169,8 +16178,8 @@ app.addEventListener('pointerdown', (e) => {
       pointerId: e.pointerId,
       capture: stage,
       started: false,
-    };
-    if (!capturePointer(stage, e.pointerId)) {
+    });
+    if (!lifecycle.capturePointer(stage, e.pointerId)) {
       cancelInteraction();
       return;
     }
@@ -16210,7 +16219,7 @@ app.addEventListener('pointerdown', (e) => {
         anchorFromOutputDelta(context.state, [0, 0]);
       }
       const start = canvasPoint(e);
-      drag = {
+      lifecycle.beginDrag({
         type: 'transform',
         key,
         nodeId: n.id,
@@ -16224,8 +16233,8 @@ app.addEventListener('pointerdown', (e) => {
         pointerId: e.pointerId,
         capture: stage,
         started: false,
-      };
-      if (!capturePointer(stage, e.pointerId)) {
+      });
+      if (!lifecycle.capturePointer(stage, e.pointerId)) {
         cancelInteraction();
         return;
       }
@@ -16245,7 +16254,7 @@ app.addEventListener('pointerdown', (e) => {
     }
     stage.focus({ preventScroll: true });
     n = selectedNode();
-    drag = {
+    lifecycle.beginDrag({
       type: 'position-controller',
       key: controller.key,
       nodeId: n.id,
@@ -16256,8 +16265,8 @@ app.addEventListener('pointerdown', (e) => {
       pointerId: e.pointerId,
       capture: stage,
       started: false,
-    };
-    if (!capturePointer(stage, e.pointerId)) {
+    });
+    if (!lifecycle.capturePointer(stage, e.pointerId)) {
       cancelInteraction();
       return;
     }
@@ -16296,7 +16305,7 @@ app.addEventListener('pointerdown', (e) => {
     if (!selectPointTarget(n, pointTarget, e)) return;
   }
   if (pointTarget?.key === 'position' && e.altKey) {
-    drag = {
+    lifecycle.beginDrag({
       type: 'point-handles',
       matrix: directContext?.matrix,
       nodeId: n.id,
@@ -16304,7 +16313,7 @@ app.addEventListener('pointerdown', (e) => {
       start: pos,
       before: cloneDocument(history.doc),
       started: false,
-    };
+    });
     if (!captureArtworkPointer(e, stage)) return;
     e.preventDefault();
     if (
@@ -16343,7 +16352,7 @@ app.addEventListener('pointerdown', (e) => {
       return;
     }
     const before = cloneDocument(history.doc);
-    drag = {
+    lifecycle.beginDrag({
       pointIds: key === 'position' ? selectedPointIds(n) : undefined,
       type: 'remap',
       matrix: directContext?.matrix,
@@ -16362,7 +16371,7 @@ app.addEventListener('pointerdown', (e) => {
         return key === 'position' ? p.position : p.position.map((v, i) => v + p[key][i]);
       })(),
       before,
-    };
+    });
     if (!captureArtworkPointer(e, stage)) return;
     const contour = input.contours.find((c) => c.points.some((p) => p.id === pointId));
     for (const key of [`contour-${contour.id}`, `remap-${pointId}`]) {
@@ -16381,7 +16390,7 @@ app.addEventListener('pointerdown', (e) => {
       notify(`${key} is locked or driven by an input`, true);
       return;
     }
-    drag = {
+    lifecycle.beginDrag({
       pointIds: key === 'position' ? selectedPointIds(n) : undefined,
       type: 'point',
       matrix: directContext?.matrix,
@@ -16400,7 +16409,7 @@ app.addEventListener('pointerdown', (e) => {
         return key === 'position' ? p.position : p.position.map((v, i) => v + p[key][i]);
       })(),
       before: cloneDocument(history.doc),
-    };
+    });
     captureArtworkPointer(e, stage);
     return;
   }
@@ -16472,7 +16481,13 @@ app.addEventListener('pointerdown', (e) => {
         high = Math.max(...bounds.map((b) => b[axis][2]));
       return [low, (low + high) / 2, high];
     });
-    drag = { type: 'shape', targets, anchors, start: pos, before: cloneDocument(history.doc) };
+    lifecycle.beginDrag({
+      type: 'shape',
+      targets,
+      anchors,
+      start: pos,
+      before: cloneDocument(history.doc),
+    });
     captureArtworkPointer(e, stage);
   } else notify('Select generators, or one Transform to move its whole group');
 });
@@ -16915,7 +16930,7 @@ function movePointer(e) {
       e.preventDefault();
       if (!d.started) {
         d.started = true;
-        if (!capturePointer(d.capture, e.pointerId)) {
+        if (!lifecycle.capturePointer(d.capture, e.pointerId)) {
           cancelInteraction();
           return;
         }
@@ -17125,27 +17140,10 @@ document.addEventListener('pointermove', (e) => {
     lastCanvasTextClick = null;
   }
 });
-document.addEventListener('pointercancel', (e) => {
-  pendingCanvasTextClick = null;
-  lastCanvasTextClick = null;
-  lastNameClick = null;
-  const pointerId = wiring?.pointerId ?? drag?.pointerId;
-  if (pointerId !== undefined && pointerId !== e.pointerId) {
-    // A secondary pointer cancel must not interrupt the primary drag. A primary
-    // mismatch means the owning pointer release was missed, so cancel safely.
-    if (drag && (drag.type === 'numeric' || (drag.started && e.isPrimary !== false)))
-      cancelInteraction();
-    return;
-  }
-  cancelInteraction();
-});
 document.addEventListener('pointerup', (e) => {
-  if (drag?.pointerId !== undefined && drag.pointerId !== e.pointerId) {
-    // A missed primary release must not leave a started drag blocking every key.
-    // Secondary multi-touch releases still leave the primary drag intact.
-    if (drag.type === 'numeric' || (drag.started && e.isPrimary !== false)) cancelInteraction();
-    return;
-  }
+  // The lifecycle capture listener cancels primary mismatches; an unrelated
+  // secondary release must simply not commit the still-active primary drag.
+  if (drag?.pointerId !== undefined && drag.pointerId !== e.pointerId) return;
   if (drag?.type === 'text-wrap-resize' && !flushWrapResize(drag)) return;
   if (drag?.type === 'repeater-angle' && !repeaterAngleContext(drag.capture)) {
     cancelInteraction();
@@ -17163,11 +17161,10 @@ document.addEventListener('pointerup', (e) => {
   if (wiring) {
     if (wiring.pointerId !== undefined && wiring.pointerId !== e.pointerId) return;
     let w = wiring;
-    wiring = null;
     const drop = w.capture
       ? document.elementFromPoint?.(e.clientX, e.clientY) || e.target
       : e.target;
-    releaseWirePointer(w);
+    lifecycle.endWiring('pointer-up');
     if (graphFrame !== null) window.cancelAnimationFrame(graphFrame);
     graphFrame = null;
     document.querySelectorAll('.compatible').forEach((x) => x.classList.remove('compatible'));
@@ -17200,11 +17197,9 @@ document.addEventListener('pointerup', (e) => {
     return;
   }
   if (drag) {
-    let d = drag;
-    drag = null;
+    let d = lifecycle.endDrag('pointer-up');
     if (graphFrame !== null) window.cancelAnimationFrame(graphFrame);
     graphFrame = null;
-    if (d.capture?.hasPointerCapture?.(d.pointerId)) d.capture.releasePointerCapture(d.pointerId);
     if (d.behavior) {
       try {
         d.behavior.finish();
@@ -17338,7 +17333,7 @@ document.addEventListener('pointerup', (e) => {
     pending.sessionId !== session.id ||
     pending.revision !== session.state.expectedRevision ||
     tool !== 'select' ||
-    composing ||
+    anyComposing() ||
     session.hasTextComposition
   ) {
     lastCanvasTextClick = null;
@@ -17379,7 +17374,7 @@ function measureOverlayAllowed() {
     !characterEdit &&
     !canvasTextEdit &&
     !projectManagerActive &&
-    !composing &&
+    !anyComposing() &&
     !document.hidden &&
     !document.querySelector('dialog[open]') &&
     !(active && editingControl(active))
@@ -17900,7 +17895,7 @@ function nodeGroupAction(button) {
       throw Error('Group action cancelled: selection or document changed');
     if (
       nodeGroupView.composing ||
-      composing ||
+      anyComposing() ||
       deletionBusy() ||
       variableAction ||
       osTextDrafts.size
@@ -18831,7 +18826,7 @@ document.addEventListener('keydown', (e) => {
   if (
     e.target.matches?.('textarea[data-text]') &&
     !e.isComposing &&
-    !composing &&
+    !lifecycle.isTextComposing() &&
     !textDrafts.get(e.target.dataset.text)?.composition
   ) {
     if (e.key === 'Escape') {
@@ -18864,7 +18859,7 @@ document.addEventListener('keydown', (e) => {
     e.target.closest('dialog') ||
     e.isComposing ||
     e.keyCode === 229 ||
-    composing
+    lifecycle.isTextComposing()
   )
     return;
   if (
@@ -19038,7 +19033,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !e.target.closest('button,[role="button"]')) {
     // A busy surface must not fall through to the browser's Space-to-scroll action.
     if (e.target.closest('.canvas-stage,.graph-scroll')) e.preventDefault();
-    if (!navigationBusy()) space = true;
+    if (!navigationBusy()) lifecycle.setSpace(true);
     updateNavigation();
   }
   if (e.key === 'Escape') {
@@ -19050,10 +19045,10 @@ document.addEventListener('keydown', (e) => {
     cancelInteraction(drag?.type !== 'node');
     layoutDraft = null;
     layoutPreview = false;
-    drag = null;
+    lifecycle.endDrag('escape');
     snapMatches = [];
     selectedGuide = null;
-    wiring = null;
+    lifecycle.endWiring('escape');
     tool = 'select';
     penId = null;
     render();
@@ -19113,7 +19108,7 @@ document.addEventListener('keydown', (e) => {
     document.querySelector('dialog[open]') ||
     e.isComposing ||
     e.keyCode === 229 ||
-    composing ||
+    lifecycle.isTextComposing() ||
     e.repeat
   )
     return;
@@ -19168,10 +19163,6 @@ document.addEventListener('keyup', (e) => {
     drag.shiftKey = false;
     drag.direction = null;
     moveGraphNodes();
-  }
-  if (e.code === 'Space') {
-    space = false;
-    updateNavigation();
   }
 });
 window.addEventListener('resize', fitCanvas);
@@ -19609,7 +19600,7 @@ document.addEventListener('keydown', (event) => {
     event.key !== 'Escape' ||
     event.defaultPrevented ||
     event.isComposing ||
-    composing ||
+    lifecycle.isTextComposing() ||
     event.keyCode === 229 ||
     editingControl(event.target) ||
     event.target.closest?.('dialog[open]')

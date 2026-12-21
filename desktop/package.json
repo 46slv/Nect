@@ -11,10 +11,11 @@
     "test:diagnostic": "node --trace-uncaught --trace-warnings --test --test-concurrency=1 --test-reporter=tap tests/*.test.js",
     "test:regression": "node scripts/regression-runner.mjs",
     "check:native-build": "node scripts/check-native-build-config.mjs",
+    "check:imports": "node scripts/check-import-cycles.mjs",
     "test:e2e": "npm run test:csp && node scripts/browser-suite-runner.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm test && npm run build",
+    "check": "npm run format:check && npm run check:imports && npm test && npm run build",
     "desktop:dev": "npx @tauri-apps/cli@2 dev",
     "desktop:build": "npx @tauri-apps/cli@2 build",
     "test:csp": "npm run build && node tests/production-csp.e2e.js"

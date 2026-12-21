@@ -60,6 +60,9 @@ jobs:
       - name: Check frontend formatting
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npm run format:check
+      - name: Check import cycles
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: npm run check:imports
       - name: Check native build configuration
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: npm run check:native-build

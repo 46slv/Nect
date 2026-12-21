@@ -60,7 +60,7 @@ export function createSharedColorsPanel({
       setFilterText('');
     }
   }
-  const composingInputs = new WeakSet();
+  const composingInputs = new Set();
   const hasActiveComposition = () => {
     const active = app.ownerDocument.activeElement;
     return !!active && app.contains(active) && composingInputs.has(active);
@@ -129,6 +129,15 @@ export function createSharedColorsPanel({
     },
     true,
   );
+  // A missed compositionend must not leave a local latch blocking later transitions.
+  app.addEventListener(
+    'focusout',
+    (event) => {
+      composingInputs.delete(event.target);
+    },
+    true,
+  );
+  app.ownerDocument.defaultView?.addEventListener('blur', () => composingInputs.clear());
   for (const type of ['input', 'change'])
     app.addEventListener(
       type,

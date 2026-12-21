@@ -74,6 +74,33 @@ test('Effects keeps its search composition while another drawer is requested', (
   assert.equal(controller.active.right, 'inspector');
 });
 
+test('missing compositionend resets on focusout and blur instead of sticking the drawer', (t) => {
+  const f = fixture();
+  t.after(() => f.window.happyDOM.abort());
+  f.controller.select('inspector');
+  assert.equal(f.controller.active.right, 'inspector');
+  const input = f.window.document.createElement('input');
+  f.root.querySelector('.inspector').append(input);
+  input.focus();
+  input.dispatchEvent(new f.window.CompositionEvent('compositionstart', { bubbles: true }));
+  f.controller.select('layers');
+  assert.equal(f.controller.active.right, 'inspector', 'active composition blocks switching');
+  input.dispatchEvent(new f.window.FocusEvent('focusout', { bubbles: true }));
+  f.controller.select('layers');
+  assert.equal(f.controller.active.right, 'layers', 'focusout clears the local latch');
+
+  f.controller.select('inspector');
+  const second = f.window.document.createElement('input');
+  f.root.querySelector('.inspector').append(second);
+  second.focus();
+  second.dispatchEvent(new f.window.CompositionEvent('compositionstart', { bubbles: true }));
+  f.controller.select('layers');
+  assert.equal(f.controller.active.right, 'inspector', 'active composition still blocks');
+  f.window.dispatchEvent(new f.window.Event('blur'));
+  f.controller.select('layers');
+  assert.equal(f.controller.active.right, 'layers', 'window blur clears the local latch');
+});
+
 test('opposite sides switch exclusively without changing the graph', () => {
   const f = fixture();
   const graph = f.root.querySelector('.graph-panel');

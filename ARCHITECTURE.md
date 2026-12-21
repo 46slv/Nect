@@ -28,14 +28,30 @@ formatting, pointer scrubbing, Enter/Escape restoration and change-handler
 commits while the existing Session/history owners keep validation and Undo
 authority. Graph layout, numeric/Text scrubs and Canvas gestures use one exclusive Session-private gesture candidate. Fixed stable targets and an independent preview revision protect updates; detached previews are output-only display projections. Committed snapshots/History remain unchanged until one validated commit, and cancellation discards the draft without restoring over newer authored state. Pen shares that slot and separates pressed-point rollback from whole-path cancellation. GUI retains pointer/snap/view/selection state. SVG adapters lower XML to portable syntax data; the DOM-free Session validates the supported subset and generates the authored graph and identities. The UI reads frozen History states for selection identity, while public debug reads/evaluation use detached snapshots. Authored mutation stays inside typed Session commands.
 
+`desktop/src/interaction-lifecycle.js` is the single injected owner for global
+pointer, drag/wiring/Pen-draft, pointer-capture, composing and scheduled-render
+state. It imports only pure helpers (`pointer-capture.js`), never `main.js`, and
+receives `doc`, `win`, `notify`, `render`, `getState`, `setState` and host hooks
+from the entry point. It tracks best-effort pointer capture with safe
+cancellation on capture failure, releases state on `pointerup`/`pointercancel`
+pointer-id mismatch, `lostpointercapture`, window `blur` and hidden
+`visibilitychange`, protects scheduled renders behind `pointerActive` and a
+focused numeric draft, and exposes composition owner APIs
+(`beginComposition`/`endComposition`/`resetCompositionAfterBlur`/
+`isTextComposing`/`isNumericComposing`/`anyComposing`) so text, numeric and
+module-local IME latches cannot outlive focus. `desktop/scripts/check-import-cycles.mjs`
+statically walks the `desktop/src` ES import graph and rejects new cycles; the
+remaining frozen entries are legacy `core.js` session-command cycles scheduled
+for removal by the extraction PRs.
+
 The baseline owners below continue to describe the legacy implementation.
 
-| Owner | Responsibility | Must not own |
-|---|---|---|
-| `nect_core` | Authored document, identity/hierarchy, property addressing, evaluation, atomic commands, undo/revision | UI state, file paths, MCP transport, proprietary codec internals |
-| `nect_io` | Native JSON contract, SVG lowering, local argument/result conversion, persistence IO | Independent editing state or duplicate mutation rules |
-| Desktop client (M1) | Qt selection, hit-testing, Inspector, gestures, viewport/workspace state | Canonical geometry/expressions stored in widgets |
-| Protocol/host adapters | MCP, Resolve/OFX, external codecs | A second scripting/editing engine |
+| Owner                  | Responsibility                                                                                         | Must not own                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `nect_core`            | Authored document, identity/hierarchy, property addressing, evaluation, atomic commands, undo/revision | UI state, file paths, MCP transport, proprietary codec internals |
+| `nect_io`              | Native JSON contract, SVG lowering, local argument/result conversion, persistence IO                   | Independent editing state or duplicate mutation rules            |
+| Desktop client (M1)    | Qt selection, hit-testing, Inspector, gestures, viewport/workspace state                               | Canonical geometry/expressions stored in widgets                 |
+| Protocol/host adapters | MCP, Resolve/OFX, external codecs                                                                      | A second scripting/editing engine                                |
 
 These are logical owners, not mandatory services. Preserve the existing libraries until a real dependency or ownership problem justifies a split.
 
@@ -200,16 +216,15 @@ Choose flush/cadence/retention/recovery-loss bounds with the persistence impleme
 
 ## Change impact guide
 
-| Change | Expected boundary | Continuity check |
-|---|---|---|
-| Panel/control layout, density or labels | Desktop/view | Same document, references and undo state |
-| Operator on an existing domain | Operator/evaluator + metadata + handles | Old files unchanged; declared bypass behavior |
-| Text, PointSet, instances, masks or fields | Model/evaluation/IO and its view | Explicit space/identity/version; focused migration |
-| Renderer or solver replacement | Backend/evaluation, possibly numeric semantics | Known revision/quality; representative comparisons |
-| Host/codec/plugin runtime | Adapter plus actual capability gaps | No second authority; explicit unsupported result |
+| Change                                     | Expected boundary                              | Continuity check                                   |
+| ------------------------------------------ | ---------------------------------------------- | -------------------------------------------------- |
+| Panel/control layout, density or labels    | Desktop/view                                   | Same document, references and undo state           |
+| Operator on an existing domain             | Operator/evaluator + metadata + handles        | Old files unchanged; declared bypass behavior      |
+| Text, PointSet, instances, masks or fields | Model/evaluation/IO and its view               | Explicit space/identity/version; focused migration |
+| Renderer or solver replacement             | Backend/evaluation, possibly numeric semantics | Known revision/quality; representative comparisons |
+| Host/codec/plugin runtime                  | Adapter plus actual capability gaps            | No second authority; explicit unsupported result   |
 
 Use the smallest correct boundary, not the fewest lines at any cost. If an invariant blocks a real requirement, propose its bounded replacement and migration rather than preserving a known defect or rewriting unrelated subsystems.
-
 
 ## Same-document Composition output references (schema 31)
 
@@ -230,7 +245,6 @@ The structural/geometry/depth budgets refuse expansion rather than truncating it
 Old documents keep their schema until this feature is authored. No external-file
 identity, storage or render authority is introduced by this reference.
 
-
 OS Text horizontal wrap (schema32, OS reference v4 / directwrite-v3) reuses
 textWrap.width in the common prepared-text command. The immutable outline records
 requested wrapWidth and overflow, axes and writing mode; source text retains only
@@ -240,7 +254,6 @@ commit atomically. Layout advances and visible-bound anchoring keep their existi
 coordinate meanings. Horizontal layout height grows independently of artboard
 size; PNG retains normal artboard clipping. Full Japanese kinsoku and vertical
 wrap are not claimed. Old unwrapped native requests/snapshots retain v1/v2 meanings.
-
 
 Direct selection is a view-only resolver of a unique editable Output route. It
 composes literal Transform matrices for displayed controls and maps pointer/world

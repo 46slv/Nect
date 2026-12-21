@@ -270,6 +270,15 @@ export function createHslColorPicker({ document, onCommit, onError = () => {} })
     true,
   );
   document.addEventListener('compositionend', (event) => composing.delete(event.target), true);
+  // A missing compositionend must not remain latched after focus leaves an input.
+  document.addEventListener(
+    'focusout',
+    (event) => {
+      if (popover?.contains(event.target)) composing.delete(event.target);
+    },
+    true,
+  );
+  document.defaultView?.addEventListener('blur', () => composing.clear());
 
   document.addEventListener(
     'input',

@@ -19,7 +19,7 @@ const rootDisplayNumbers = new Map();
 let nextRootDisplayNumber = 1;
 let mounted;
 let closeMounted;
-const composingInputs = new WeakSet();
+const composingInputs = new Set();
 export const getAssetLibraryPanel = () => mounted || null;
 export function canDeactivateAssetLibrary() {
   const active = mounted?.ownerDocument.activeElement;
@@ -238,6 +238,10 @@ export function mountAssetLibrary({
     true,
   );
   panel.addEventListener('compositionend', (event) => composingInputs.delete(event.target), true);
+  const resetComposingTarget = (event) => composingInputs.delete(event.target);
+  const resetComposingWindow = () => composingInputs.clear();
+  panel.addEventListener('focusout', resetComposingTarget, true);
+  panel.ownerDocument.defaultView?.addEventListener('blur', resetComposingWindow);
   function guardComposingTransition(event) {
     if (event.type === 'pointerdown') pointerSequence++;
     if (canDeactivateAssetLibrary()) return;
@@ -557,6 +561,9 @@ export function mountAssetLibrary({
     alive = false;
     for (const watch of visibilityWatches) watch.close();
     epoch++;
+    composingInputs.clear();
+    panel.removeEventListener('focusout', resetComposingTarget, true);
+    panel.ownerDocument.defaultView?.removeEventListener('blur', resetComposingWindow);
     panel.remove();
     mounted = null;
     closeMounted = null;
