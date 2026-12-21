@@ -81,6 +81,40 @@ test('workspace panel focus restores only the same visible section after replace
   win.happyDOM.abort();
 });
 
+test('stable data keys preserve focus and drafts when ordinal aria-labels shift', () => {
+  const win = new Window(),
+    root = win.document.body;
+  const markup = (rows) =>
+    `<div class="guides-panel">${rows
+      .map(
+        ([id, index]) =>
+          `<div class="guide-row"><input type="number" data-guide-position="${id}" aria-label="Guide ${index} position" value="${index * 10}"></div>`,
+      )
+      .join('')}</div>`;
+  root.innerHTML = markup([
+    ['g-a', 1],
+    ['g-b', 2],
+  ]);
+  const input = root.querySelector('[data-guide-position="g-b"]');
+  input.focus();
+  input.value = '77';
+  const state = captureFocus(root);
+  root.innerHTML = markup([
+    ['g-new', 1],
+    ['g-a', 2],
+    ['g-b', 3],
+  ]);
+  restoreFocus(root, state);
+  const restored = root.querySelector('[data-guide-position="g-b"]');
+  assert.equal(win.document.activeElement, restored);
+  assert.equal(restored.value, '77');
+
+  root.innerHTML = markup([['g-a', 1]]);
+  restoreFocus(root, state);
+  assert.notEqual(win.document.activeElement, root.querySelector('[data-guide-position="g-a"]'));
+  win.happyDOM.abort();
+});
+
 test('shared color action focus follows its stable row and falls back to a visible filter', () => {
   const win = new Window(),
     root = win.document.body;

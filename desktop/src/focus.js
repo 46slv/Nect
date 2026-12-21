@@ -9,10 +9,15 @@ function stableDataset(el) {
     if (!transientDatasetKeys.has(key)) data[key] = value;
   return data;
 }
-function identity(el) {
+function identity(el, normalizeOrdinals = true) {
   const field = el.closest('.field[data-node]');
   const colorRow = el.closest('[data-shared-color-row]');
   const colorAction = colorRow && el.matches('[data-shared-color-copy-toggle]');
+  const rawLabel = colorAction ? null : el.getAttribute('aria-label');
+  // Guide/Point/Remap rows derive their display ordinal from sibling order.
+  // Ordinal digits are presentation only; stable data-* / id / field keys carry
+  // the identity across insertion or removal of a sibling row.
+  const label = normalizeOrdinals && rawLabel !== null ? rawLabel.replace(/\d+/g, '#') : rawLabel;
   return JSON.stringify({
     zone: el.closest('.inspector-body') ? 'inspector' : el.closest('.graph') ? 'graph' : 'app',
     node: el.closest('.node')?.dataset.id,
@@ -20,7 +25,7 @@ function identity(el) {
     tag: el.tagName,
     id: el.id,
     color: colorAction ? colorRow.dataset.sharedColorRow : undefined,
-    label: colorAction ? null : el.getAttribute('aria-label'),
+    label,
     data: stableDataset(el),
   });
 }
@@ -29,6 +34,7 @@ export function captureFocus(root) {
   if (!el || !root.contains(el) || !el.matches(focusTargets)) return null;
   return {
     identity: identity(el),
+    exactIdentity: identity(el, false),
     colorRow: el.closest('[data-shared-color-row]')?.dataset.sharedColorRow,
     value: el.value,
     cleanNumber:
@@ -41,7 +47,7 @@ export function captureFocus(root) {
 }
 export function restoreFocus(root, state) {
   if (!state) return;
-  const el = [...root.querySelectorAll(focusTargets)].find(
+  const candidates = [...root.querySelectorAll(focusTargets)].filter(
     (candidate) =>
       identity(candidate) === state.identity &&
       !candidate.disabled &&
@@ -49,6 +55,13 @@ export function restoreFocus(root, state) {
       (!candidate.hasAttribute('data-workspace-focus-target') ||
         !candidate.closest('[hidden], [inert]')),
   );
+  // Prefer the exact pre-render label when several stable controls share data.
+  // Otherwise a unique stable-key match restores a row whose ordinal label
+  // shifted; ambiguous stable matches refuse rather than retarget another row.
+  let el = candidates.find(
+    (candidate) => !state.exactIdentity || identity(candidate, false) === state.exactIdentity,
+  );
+  if (!el && candidates.length === 1) el = candidates[0];
   if (!el) {
     const row =
       state.colorRow &&

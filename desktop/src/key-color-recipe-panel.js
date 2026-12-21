@@ -87,6 +87,8 @@ export function createKeyColorRecipePanel({
     stale = false,
     applying = false;
   const composing = new Set();
+  // Missing compositionend must not leave a local latch blocking later input.
+  document.defaultView?.addEventListener('blur', () => composing.clear());
 
   function close(restoreFocus = true) {
     const oldTrigger = trigger;
@@ -1089,6 +1091,7 @@ export function createKeyColorRecipePanel({
       if (research) c1Draft?.settleComposition();
       invalidate();
     });
+    dialog.addEventListener('focusout', (event) => composing.delete(event.target), true);
     dialog.addEventListener('click', (event) => {
       if (event.target.closest('[data-key-color-cancel]')) close();
       else if (event.target.closest('[data-key-color-reset-delta-l]'))

@@ -23,7 +23,7 @@ export function workspaceRailGeometry(height, count) {
 export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFACES, adapters }) {
   const ITEMS = resolveWorkspaceSurfaces(declarations, adapters);
   const toolsShelf = ITEMS.find((entry) => entry.toolsShelf);
-  const composing = new WeakSet();
+  const composing = new Set();
   let root,
     view,
     observer,
@@ -91,6 +91,9 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
       composing.add(event.target);
   }
   function onCompositionEnd(event) {
+    composing.delete(event.target);
+  }
+  function onCompositionReset(event) {
     composing.delete(event.target);
   }
   function blocksComposingTransition(event) {
@@ -205,6 +208,8 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     clearPeek();
   }
   function onWindowBlur() {
+    // A missing compositionend must not leave a local latch blocking later Tab/panel switches.
+    composing.clear();
     clearPeek();
   }
   function bindPointerEvents(doc, bind) {
@@ -217,6 +222,7 @@ export function createWorkspacePanels({ storage, declarations = WORKSPACE_SURFAC
     doc?.[method]('pointerout', onPointerOut, true);
     doc?.[method]('compositionstart', onCompositionStart, true);
     doc?.[method]('compositionend', onCompositionEnd, true);
+    doc?.[method]('focusout', onCompositionReset, true);
     doc?.[method]('click', onGuardedClick, true);
     doc?.[method]('focusin', onToolFocus, true);
     view?.[method]('blur', onWindowBlur);
