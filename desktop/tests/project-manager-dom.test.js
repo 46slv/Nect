@@ -576,6 +576,70 @@ test('folders navigate with breadcrumbs, Up, root and inline create', async (t) 
   await until(() => view.manager.getContext().subpath === '', 'root breadcrumb');
 });
 
+test('rename dialog and folder form ignore IME-composing submits', async (t) => {
+  const win = setupDom(t);
+  const [local] = sampleLocations();
+  const library = createFakeLibrary({
+    locations: [local],
+    defaultLocationId: local.id,
+    listings: { [`${local.id}|`]: { folders: [], files: [] } },
+  });
+  const view = mount(win, library);
+  await view.manager.refresh();
+
+  view.$('[data-pm-rename-location]').click();
+  const dialog = win.document.querySelector('dialog[data-pm-dialog="rename-location"]');
+  assert.ok(dialog);
+  const input = dialog.querySelector('[data-pm-dialog-input]');
+  input.value = 'Edited during IME';
+  input.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  dialog
+    .querySelector('form')
+    .dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await tick();
+  assert.ok(win.document.querySelector('dialog[data-pm-dialog="rename-location"]'));
+  assert.equal(
+    library.calls.some(([name]) => name === 'renameLocation'),
+    false,
+    'composing submit does not rename',
+  );
+  input.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true }));
+  dialog
+    .querySelector('form')
+    .dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await until(
+    () => !win.document.querySelector('dialog[data-pm-dialog="rename-location"]'),
+    'rename completes after composition',
+  );
+  assert.ok(
+    library.calls.some(
+      ([name, id, value]) =>
+        name === 'renameLocation' && id === local.id && value === 'Edited during IME',
+    ),
+  );
+
+  view.$('[data-pm-new-folder]').click();
+  const form = view.$('[data-pm-folder-form]');
+  const folderInput = form.querySelector('[data-pm-folder-name]');
+  folderInput.value = '丁寧';
+  folderInput.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await tick();
+  assert.equal(
+    library.calls.some(([name]) => name === 'createFolder'),
+    false,
+    'composing submit does not create a folder',
+  );
+  assert.ok(view.$('[data-pm-folder-form]'));
+  folderInput.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true }));
+  form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await until(
+    () => library.calls.some(([name, , , folder]) => name === 'createFolder' && folder === '丁寧'),
+    'folder creation after blur',
+  );
+  view.manager.destroy();
+});
+
 test('grid and list views, thumbnails, search, sort, selection, keyboard/double-click open, and menus', async (t) => {
   const win = setupDom(t);
   const [local] = sampleLocations();

@@ -105,6 +105,7 @@ import { prepareImage, preflightImages, pngDimensions, rasterizeSVG } from './ra
 import { captureFocus, restoreFocus } from './focus.js';
 import { graphemeDeletionRange, graphemeMovementCorrection } from './grapheme-editing.js';
 import { textToolGroup } from './text-tool.js';
+import { capturePointer } from './pointer-capture.js';
 import { handlePolar, polarHandleValue, commitHandlePolar } from './handle-polar.js';
 import {
   createRemapSnapshotGuard,
@@ -2301,15 +2302,124 @@ const textCompositionTarget = (target) =>
   !!target?.matches?.(
     'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="tel"], input[type="password"], [contenteditable]:not([contenteditable="false"])',
   );
+function releaseNameEditComposition(windowBlur = false) {
+  if (!nameEdit?.composing) return false;
+  const input = document.querySelector('[data-rename-name]');
+  if (input && nameEdit.value !== input.value) nameEdit.value = input.value;
+  nameEdit.composing = false;
+  const pending = !!nameEdit.pendingCommit;
+  nameEdit.pendingCommit = false;
+  if (windowBlur && pending) finishNameEdit(true, true);
+  else if (needsRender) scheduleRender();
+  return true;
+}
+function releaseTextDraftComposition(el) {
+  if (!el?.matches?.('textarea[data-text]')) return false;
+  const draft = textDrafts.get(el.dataset.text);
+  if (!draft?.composition) return false;
+  const transaction = draft.composition,
+    pending = !!draft.pendingCommit;
+  draft.composition = null;
+  draft.pendingCommit = false;
+  draft.capture = null;
+  const staged = el.isConnected
+    ? stageTextInput(el, {
+        ...transaction,
+        inputType: 'insertCompositionText',
+        composition: true,
+        isComposing: false,
+      })
+    : true;
+  if (!staged) {
+    try {
+      session.dispatch({
+        ...session.state,
+        type: 'cancel-text-draft',
+        payload: { draftId: draft.state.draftId },
+      });
+    } catch {}
+    textDrafts.delete(el.dataset.text);
+    textPreview = null;
+  } else if (pending && el.isConnected && !el.matches('.canvas-text-editor')) {
+    try {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (error) {
+      notify(error.message || String(error), true);
+    }
+  }
+  if (needsRender) scheduleRender();
+  return true;
+}
+function releaseOsTextDraftComposition(el) {
+  if (!el?.matches?.('textarea[data-os-text]')) return false;
+  const draft = osTextDrafts.get(el.dataset.osText);
+  if (!draft?.composing) return false;
+  stageOsText(el, false);
+  if (needsRender) scheduleRender();
+  return true;
+}
 function resetComposingAfterBlur(target, windowBlur = false) {
   if (target) numericComposingInputs.delete(target);
+  const trackedComposition = (node) =>
+    !!node?.matches?.('textarea[data-text], textarea[data-os-text], [data-rename-name]');
+  const clearGlobalComposition = () => {
+    if (!composing) return;
+    composing = false;
+    composingTarget = null;
+    updateLayerDeletionControls();
+    if (needsRender) scheduleRender();
+  };
+  // Release the global latch before owner cleanup so a pending commit or rename
+  // is not rejected as GESTURE_ACTIVE by Session.busy().
+  if (
+    composing &&
+    (trackedComposition(target) ||
+      (windowBlur && trackedComposition(document.activeElement)) ||
+      (!windowBlur && target === composingTarget))
+  )
+    clearGlobalComposition();
+  let released = releaseNameEditComposition(windowBlur);
+  if (releaseTextDraftComposition(target)) released = true;
+  if (releaseOsTextDraftComposition(target)) released = true;
+  if (windowBlur) {
+    for (const el of app.querySelectorAll('textarea[data-text]'))
+      if (releaseTextDraftComposition(el)) released = true;
+    for (const el of app.querySelectorAll('textarea[data-os-text]'))
+      if (releaseOsTextDraftComposition(el)) released = true;
+    // A draft whose control was replaced must not retain a composition latch.
+    for (const [id, draft] of [...textDrafts]) {
+      if (!draft.composition) continue;
+      draft.composition = null;
+      draft.pendingCommit = false;
+      released = true;
+      try {
+        session.dispatch({
+          ...session.state,
+          type: 'cancel-text-draft',
+          payload: { draftId: draft.state.draftId },
+        });
+      } catch {}
+      textDrafts.delete(id);
+      textPreview = null;
+    }
+    for (const draft of osTextDrafts.values())
+      if (draft.composing) {
+        draft.composing = false;
+        released = true;
+      }
+  }
   if (!composing) return;
-  if (windowBlur ? textCompositionTarget(document.activeElement) : target !== composingTarget)
+  const forceTextTargetReset =
+    released ||
+    trackedComposition(target) ||
+    (windowBlur && trackedComposition(document.activeElement));
+  if (
+    windowBlur
+      ? textCompositionTarget(document.activeElement) && !forceTextTargetReset
+      : target !== composingTarget
+  )
     return;
-  composing = false;
-  composingTarget = null;
-  updateLayerDeletionControls();
-  if (needsRender) scheduleRender();
+  clearGlobalComposition();
 }
 const remapOutputEdited = new WeakSet();
 const tabSelectedNumericInputs = new WeakSet();
@@ -2385,15 +2495,12 @@ document.addEventListener(
   },
   true,
 );
+function resetPointerActive() {
+  pointerActive = false;
+  if (needsRender) scheduleRender();
+}
 for (const event of ['pointerup', 'pointercancel'])
-  document.addEventListener(
-    event,
-    () => {
-      pointerActive = false;
-      if (needsRender) scheduleRender();
-    },
-    true,
-  );
+  document.addEventListener(event, resetPointerActive, true);
 function scheduleRender() {
   needsRender = true;
   if (pendingRender === null)
@@ -2945,11 +3052,7 @@ function startRepeaterAngle(control, event) {
     delta: 0,
   };
   control.classList.add('scrubbing');
-  try {
-    control.setPointerCapture?.(event.pointerId);
-  } catch {
-    cancelInteraction();
-  }
+  if (!capturePointer(control, event.pointerId)) cancelInteraction();
 }
 function repeaterAnglePresentationAdapters(control) {
   const field = control.closest('.field'),
@@ -5028,20 +5131,39 @@ function setLocalNumeric(input, value) {
 }
 function moveOtherNumeric(d, e, dx) {
   if (!d.started) {
-    if (d.commandTarget && d.capture.value !== d.capture.defaultValue)
+    const text = d.capture.value;
+    if (!text.trim() || !Number.isFinite(Number(text))) {
+      d.capture.value = d.capture.defaultValue;
+      notify('Expected a finite number', true);
+      cancelInteraction();
+      return;
+    }
+    // Validate before dispatching change: Number("") is 0 and would otherwise
+    // overwrite the authored value before the cancelled scrub returns.
+    if (d.commandTarget && text !== d.capture.defaultValue)
       d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
     d.originalInput = d.capture.value;
-    d.original = Number(d.capture.value || 0);
-    if (!Number.isFinite(d.original)) return;
+    d.original = Number(d.capture.value);
+    if (!d.capture.value.trim() || !Number.isFinite(d.original)) {
+      notify('Expected a finite number', true);
+      cancelInteraction();
+      return;
+    }
     if (d.commandTarget) {
       const initial = d.capture.dataset.dimension
         ? displayLengthToDocumentUnits(d.original, d.capture.dataset.dimensionUnit || 'px')
         : d.original;
       d.gesture = beginGraphGesture({ ...d.commandTarget, initial });
-      if (!d.gesture) return;
+      if (!d.gesture) {
+        cancelInteraction();
+        return;
+      }
     }
     d.started = true;
-    d.capture.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(d.capture, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     d.capture.classList.add('scrubbing');
   }
   e.preventDefault();
@@ -5071,6 +5193,7 @@ function moveOtherNumeric(d, e, dx) {
     updateCanvas();
   } catch (error) {
     notify(error.message, true);
+    cancelInteraction();
   }
 }
 // Character and layout controls are source edits, not graph parameter fields.
@@ -5165,11 +5288,17 @@ function moveTextNumeric(d, event, dx) {
   if (!d.started && d.capture.value !== d.capture.defaultValue) {
     const text = d.capture.value,
       expected = Number(text) / (d.factor || 1);
+    // Validate before dispatching change: Number("") is 0 and would otherwise
+    // commit a zero gap/edit before the cancelled scrub restores the model value.
+    if (!text.trim() || !Number.isFinite(expected)) {
+      d.capture.value = d.capture.defaultValue;
+      notify('Expected a finite number', true);
+      cancelInteraction();
+      return;
+    }
     d.capture.dispatchEvent(new window.Event('change', { bubbles: true }));
     state = textNumericState(d);
     if (
-      !text.trim() ||
-      !Number.isFinite(expected) ||
       !state ||
       !state.values.every(
         (value) => Math.abs(value - expected) <= 1e-12 * Math.max(1, Math.abs(expected)),
@@ -5200,7 +5329,10 @@ function moveTextNumeric(d, event, dx) {
       return;
     }
     d.started = true;
-    d.capture.setPointerCapture?.(event.pointerId);
+    if (!capturePointer(d.capture, event.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     d.capture.classList.add('scrubbing');
   }
   event.preventDefault();
@@ -5225,6 +5357,7 @@ function moveTextNumeric(d, event, dx) {
     d.preview = session.previewSnapshot(d.gesture.gestureId).document;
   } catch (error) {
     notify(error.message, true);
+    cancelInteraction();
     return;
   }
   d.capture.value =
@@ -8120,7 +8253,11 @@ function captureArtworkPointer(event, capture) {
   drag.startClient = [event.clientX, event.clientY];
   drag.pointerId = event.pointerId;
   drag.capture = capture;
-  capture.setPointerCapture?.(event.pointerId);
+  if (!capturePointer(capture, event.pointerId)) {
+    cancelInteraction();
+    return false;
+  }
+  return true;
 }
 // Character position is a source edit, with an explicit final-output occurrence.
 function characterContext(result = renderEvaluation) {
@@ -8806,7 +8943,7 @@ function beginTangentCircleDrag(event, handle, stage) {
     others: rows.filter((item) => item.evaluated && item.id !== id),
     kind,
   };
-  stage.setPointerCapture?.(event.pointerId);
+  if (!capturePointer(stage, event.pointerId)) cancelInteraction();
 }
 
 function moveTangentCircle(event) {
@@ -12426,12 +12563,18 @@ function renameCompositionDialog(compositionId = session.activeCompositionId) {
   let composingName = false,
     committed = false,
     settled = false;
+  const resetComposingName = () => {
+    composingName = false;
+  };
+  const onWindowBlur = () => resetComposingName();
   dialog.addEventListener('compositionstart', () => {
     composingName = true;
   });
   dialog.addEventListener('compositionend', () => {
     composingName = false;
   });
+  dialog.addEventListener('focusout', resetComposingName);
+  window.addEventListener('blur', onWindowBlur);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     if (!composingName) closeDialog();
@@ -12498,6 +12641,8 @@ function renameCompositionDialog(compositionId = session.activeCompositionId) {
   function finishDialog() {
     if (settled) return;
     settled = true;
+    resetComposingName();
+    window.removeEventListener('blur', onWindowBlur);
     dialog.remove();
     if (committed) {
       render();
@@ -14598,7 +14743,7 @@ function beginCanvasTextEdit(layerId, event) {
     event.stopPropagation();
     editor.focus({ preventScroll: true });
     selectAt(event, event.shiftKey);
-    editor.setPointerCapture(event.pointerId);
+    capturePointer(editor, event.pointerId);
   };
   editor.onpointermove = (event) => {
     if (!editor.hasPointerCapture(event.pointerId)) return;
@@ -14883,7 +15028,14 @@ app.addEventListener('dblclick', (e) => {
 app.addEventListener('focusout', (e) => {
   if (e.target.matches('[data-repeater-angle]') && drag?.type === 'repeater-angle')
     cancelInteraction();
-  if (e.target.matches('[data-rename-name]') && nameEdit) finishNameEdit(true, true);
+  if (e.target.matches('[data-rename-name]') && nameEdit) {
+    if (nameEdit.composing) {
+      nameEdit.value = e.target.value;
+      nameEdit.composing = false;
+      nameEdit.pendingCommit = false;
+    }
+    finishNameEdit(true, true);
+  }
   if (e.target.matches('.canvas-text-editor') && canvasTextEdit) {
     e.target.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -15221,6 +15373,12 @@ app.addEventListener('change', async (e) => {
   if (d.arrangementGap) {
     const n = current().nodes.find((n) => n.id === d.arrangementGap);
     if (!n?.characterArrangement) return;
+    if (!el.value.trim() || !Number.isFinite(Number(el.value))) {
+      settleNumericControl(el, null);
+      el.value = String(n.characterArrangement?.gap ?? 10);
+      notify('Expected a finite number', true);
+      return;
+    }
     if (!flushArrangementText(n.id, el.closest('.text-controls'))) return;
     commandChange(
       'set-character-arrangement',
@@ -16011,7 +16169,13 @@ app.addEventListener('change', async (e) => {
       undefined,
       true,
     );
-  else if (d.remap)
+  else if (d.remap) {
+    if (!el.value.trim() || !Number.isFinite(Number(el.value))) {
+      notify('Expected a finite number', true);
+      el.value = el.defaultValue;
+      scheduleRender();
+      return;
+    }
     commandChange(
       'edit-remap',
       {
@@ -16025,6 +16189,7 @@ app.addEventListener('change', async (e) => {
       undefined,
       true,
     );
+  }
 });
 function canvasPoint(event) {
   let svg = document.querySelector('.artboard'),
@@ -16175,7 +16340,10 @@ function beginDirectMarquee(e, reason) {
     ids: [],
     reason,
   };
-  capture.setPointerCapture?.(e.pointerId);
+  if (!capturePointer(capture, e.pointerId)) {
+    cancelInteraction();
+    return false;
+  }
   return true;
 }
 function moveDirectMarquee(e, d = drag) {
@@ -16286,7 +16454,7 @@ function beginCanvasMarquee(e, capture) {
     started: false,
     ids: [],
   };
-  capture.setPointerCapture?.(e.pointerId);
+  if (!capturePointer(capture, e.pointerId)) cancelInteraction();
 }
 function moveCanvasMarquee(e, d = drag) {
   if (!canvasMarqueeCurrent(d)) return false;
@@ -16417,16 +16585,16 @@ function captureGraphPointer(e) {
   drag.pointerId = e.pointerId;
   drag.capture = document.querySelector('.graph-scroll');
   drag.capture.focus({ preventScroll: true });
-  drag.capture.setPointerCapture?.(e.pointerId);
+  if (!capturePointer(drag.capture, e.pointerId)) {
+    cancelInteraction();
+    return false;
+  }
+  return true;
 }
 function captureWirePointer(e) {
   const viewport = document.querySelector('.graph-scroll');
-  try {
-    viewport.setPointerCapture?.(e.pointerId);
-    if (viewport.hasPointerCapture?.(e.pointerId)) wiring.capture = viewport;
-  } catch {
-    /* Pointer may already have ended before capture is delivered. */
-  }
+  if (capturePointer(viewport, e.pointerId) && viewport.hasPointerCapture?.(e.pointerId))
+    wiring.capture = viewport;
 }
 function releaseWirePointer(wire) {
   if (wire?.capture?.hasPointerCapture?.(wire.pointerId))
@@ -16632,7 +16800,10 @@ function cancelInteraction(renderView = true) {
     document.querySelector('.canvas-stage').focus({ preventScroll: true });
     return;
   }
-  if (!drag && !wiring) return;
+  if (!drag && !wiring) {
+    resetPointerActive();
+    return;
+  }
   if (drag?.type === 'graph-overview') {
     const old = drag;
     drag = null;
@@ -16677,13 +16848,15 @@ function cancelInteraction(renderView = true) {
       type: 'cancel-gesture',
       payload: { gestureId: old.gesture.gestureId },
     });
-  if (old?.behavior) {
-    old.behavior.cancel();
-    old.capture.classList.remove('scrubbing');
-  }
+  if (old?.behavior) old.behavior.cancel();
+  old?.capture?.classList.remove('scrubbing');
   if (old?.localNumeric && old.started) {
     old.capture.value = old.originalInput;
-    setLocalNumeric(old.capture, Number(old.originalInput || 0));
+    const original = Number(old.originalInput);
+    setLocalNumeric(
+      old.capture,
+      old.originalInput?.trim() && Number.isFinite(original) ? original : old.original,
+    );
   }
   // Do not let focus restoration retain the cancelled scrub preview as a typed draft.
   if (old?.type === 'numeric' && old.started && !old.behavior)
@@ -16892,12 +17065,15 @@ app.addEventListener(
   { passive: false },
 );
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && drag?.type === 'graph-overview') cancelInteraction();
+  if (!document.hidden) return;
+  if (drag?.type === 'graph-overview') cancelInteraction();
+  resetPointerActive();
 });
 window.addEventListener('blur', () => {
   lastNameClick = null;
   space = false;
   cancelInteraction();
+  resetPointerActive();
   numericComposingInputs.clear();
   resetComposingAfterBlur(document.activeElement, true);
   updateNavigation();
@@ -16986,9 +17162,7 @@ app.addEventListener('pointerdown', (e) => {
       offset: inside ? [point[0] - v.x, point[1] - v.y] : [v.width / 2, v.height / 2],
     };
     overview.focus({ preventScroll: true });
-    try {
-      overview.setPointerCapture?.(e.pointerId);
-    } catch {
+    if (!capturePointer(overview, e.pointerId)) {
       drag = null;
       return;
     }
@@ -17057,7 +17231,7 @@ app.addEventListener('pointerdown', (e) => {
       scroll: [viewport.scrollLeft, viewport.scrollTop],
     };
     viewport.focus({ preventScroll: true });
-    captureGraphPointer(e);
+    if (!captureGraphPointer(e)) return;
     updateNavigation();
     e.preventDefault();
     return;
@@ -17079,7 +17253,7 @@ app.addEventListener('pointerdown', (e) => {
       beforeUI: selectionSnapshot(true),
       started: false,
     };
-    captureGraphPointer(e);
+    if (!captureGraphPointer(e)) return;
     e.preventDefault();
     return;
   }
@@ -17097,7 +17271,11 @@ app.addEventListener('pointerdown', (e) => {
       capture: stage,
     };
     stage.focus({ preventScroll: true });
-    stage.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(stage, e.pointerId)) {
+      cancelInteraction();
+      updateNavigation();
+      return;
+    }
     updateNavigation();
     e.preventDefault();
     return;
@@ -17186,7 +17364,10 @@ app.addEventListener('pointerdown', (e) => {
       pointerId: e.pointerId,
       capture,
     };
-    capture.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(capture, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     return;
   }
   if (e.button !== 0) {
@@ -17311,7 +17492,7 @@ app.addEventListener('pointerdown', (e) => {
       })),
       gesture,
     };
-    captureGraphPointer(e);
+    if (!captureGraphPointer(e)) return;
     document
       .querySelectorAll('.node')
       .forEach((x) => x.classList.toggle('selected', selection.has(x.dataset.id)));
@@ -17335,7 +17516,7 @@ app.addEventListener('pointerdown', (e) => {
       width: resized.offsetWidth,
       gesture,
     };
-    captureGraphPointer(e);
+    if (!captureGraphPointer(e)) return;
     e.preventDefault();
     return;
   }
@@ -17391,7 +17572,10 @@ app.addEventListener('pointerdown', (e) => {
       capture: stage,
       started: false,
     };
-    stage.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(stage, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     return;
   }
   const cornerHandleElement = e.target.closest('[data-corner-handle]');
@@ -17434,7 +17618,10 @@ app.addEventListener('pointerdown', (e) => {
       capture: stage,
       started: false,
     };
-    stage.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(stage, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     return;
   }
   const tangentHandle = e.target.closest('[data-tangent-handle]');
@@ -17680,7 +17867,7 @@ app.addEventListener('pointerdown', (e) => {
               position: segment.position,
               cancelled: false,
             };
-            captureArtworkPointer(e, stage);
+            if (!captureArtworkPointer(e, stage)) return;
             updateCanvas(true);
             notify(
               'Release to add one point. Drag or Escape cancels. Downstream point-count effects may change.',
@@ -17786,7 +17973,10 @@ app.addEventListener('pointerdown', (e) => {
       const capture = document.querySelector('.canvas-stage');
       drag.capture = capture;
       capture.focus({ preventScroll: true });
-      capture.setPointerCapture?.(e.pointerId);
+      if (!capturePointer(capture, e.pointerId)) {
+        cancelInteraction();
+        return;
+      }
       e.preventDefault();
       if (penSource().points.length === 1) revealNode(penId);
       notify('Draft path · Enter / Escape: finish · Cancel path: discard');
@@ -17816,7 +18006,7 @@ app.addEventListener('pointerdown', (e) => {
       before: cloneDocument(history.doc),
       started: false,
     };
-    captureArtworkPointer(e, stage);
+    if (!captureArtworkPointer(e, stage)) return;
     e.preventDefault();
     return;
   }
@@ -17883,7 +18073,10 @@ app.addEventListener('pointerdown', (e) => {
       capture: stage,
       started: false,
     };
-    stage.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(stage, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     return;
   }
   const transformHandle = e.target.closest('[data-transform-handle]');
@@ -17935,7 +18128,10 @@ app.addEventListener('pointerdown', (e) => {
         capture: stage,
         started: false,
       };
-      stage.setPointerCapture?.(e.pointerId);
+      if (!capturePointer(stage, e.pointerId)) {
+        cancelInteraction();
+        return;
+      }
     } catch (err) {
       notify(err.message, true);
     }
@@ -17964,7 +18160,10 @@ app.addEventListener('pointerdown', (e) => {
       capture: stage,
       started: false,
     };
-    stage.setPointerCapture?.(e.pointerId);
+    if (!capturePointer(stage, e.pointerId)) {
+      cancelInteraction();
+      return;
+    }
     e.preventDefault();
     return;
   }
@@ -18009,7 +18208,7 @@ app.addEventListener('pointerdown', (e) => {
       before: cloneDocument(history.doc),
       started: false,
     };
-    captureArtworkPointer(e, stage);
+    if (!captureArtworkPointer(e, stage)) return;
     e.preventDefault();
     if (
       updateCanvasGesture(
@@ -18067,7 +18266,7 @@ app.addEventListener('pointerdown', (e) => {
       })(),
       before,
     };
-    captureArtworkPointer(e, stage);
+    if (!captureArtworkPointer(e, stage)) return;
     const contour = input.contours.find((c) => c.points.some((p) => p.id === pointId));
     for (const key of [`contour-${contour.id}`, `remap-${pointId}`]) {
       const detail = document.querySelector(
@@ -18617,9 +18816,7 @@ function movePointer(e) {
         e.preventDefault();
         if (!d.started) {
           d.started = true;
-          try {
-            d.capture.setPointerCapture?.(e.pointerId);
-          } catch {
+          if (!capturePointer(d.capture, e.pointerId)) {
             cancelInteraction();
             return;
           }
@@ -18706,9 +18903,7 @@ function movePointer(e) {
         return;
       }
       d.started = true;
-      try {
-        d.capture.setPointerCapture?.(e.pointerId);
-      } catch {
+      if (!capturePointer(d.capture, e.pointerId)) {
         cancelInteraction();
         return;
       }
@@ -18955,13 +19150,20 @@ document.addEventListener('pointercancel', (e) => {
   lastCanvasTextClick = null;
   lastNameClick = null;
   const pointerId = wiring?.pointerId ?? drag?.pointerId;
-  if (pointerId !== undefined && pointerId !== e.pointerId) return;
+  if (pointerId !== undefined && pointerId !== e.pointerId) {
+    // A secondary pointer cancel must not interrupt the primary drag. A primary
+    // mismatch means the owning pointer release was missed, so cancel safely.
+    if (drag && (drag.type === 'numeric' || (drag.started && e.isPrimary !== false)))
+      cancelInteraction();
+    return;
+  }
   cancelInteraction();
 });
 document.addEventListener('pointerup', (e) => {
   if (drag?.pointerId !== undefined && drag.pointerId !== e.pointerId) {
-    // A missed release must not leave a started numeric drag blocking every key.
-    if (drag.type === 'numeric') cancelInteraction();
+    // A missed primary release must not leave a started drag blocking every key.
+    // Secondary multi-touch releases still leave the primary drag intact.
+    if (drag.type === 'numeric' || (drag.started && e.isPrimary !== false)) cancelInteraction();
     return;
   }
   if (drag?.type === 'text-wrap-resize' && !flushWrapResize(drag)) return;

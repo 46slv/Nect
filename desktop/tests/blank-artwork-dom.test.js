@@ -298,11 +298,14 @@ test('New and explicit blank compositions are safe empty artwork entry points', 
     height.value = '875';
     height.dispatchEvent(new win.Event('input', { bubbles: true }));
     width.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+    assert.equal(create.disabled, false, 'numeric dimensions never take a composition lock');
+    const projectName = dialog.querySelector('[name="projectName"]');
+    projectName.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
     assert.equal(create.disabled, true);
     dialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
     assert.ok(dialog.isConnected, 'IME Escape must not close the dialog');
-    width.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true }));
-    assert.equal(create.disabled, false);
+    projectName.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true }));
+    assert.equal(create.disabled, false, 'focusout clears a stale composition latch');
     dialog.querySelector('[data-cancel]').click();
     await Promise.resolve();
     assert.equal(saved(), before);

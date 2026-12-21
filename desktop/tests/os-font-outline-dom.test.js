@@ -399,4 +399,33 @@ test('unified Font keeps native Text editable and explicit outlines reject cance
   assert.equal(saved(), legacyEdited);
   assert.equal(win.osTestState().past, 1);
   assert.equal(calls, modernCalls, 'saved legacy edits never invoke modern face preparation');
+
+  // A missing compositionend must not leave an OS Text draft permanently composing.
+  n = setup(legacyRaw({ family: 'Saved legacy GDI fixture', style: 0, text: 'DIN', size: 100 }));
+  legacyPrepare = async (intent) => legacyRaw(intent);
+  const osBefore = saved();
+  editor = $('.inspector-body [data-os-text]');
+  editor.focus();
+  editor.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  editor.value = 'OSX';
+  editor.dispatchEvent(new win.InputEvent('input', { bubbles: true, isComposing: true }));
+  editor.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(live().text, 'DIN');
+  assert.equal(saved(), osBefore);
+  editor.dispatchEvent(new win.FocusEvent('focusout', { bubbles: true }));
+  editor.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await until(() => live().text === 'OSX');
+
+  editor = $('.inspector-body [data-os-text]');
+  editor.focus();
+  editor.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }));
+  editor.value = 'OSY';
+  editor.dispatchEvent(new win.InputEvent('input', { bubbles: true, isComposing: true }));
+  editor.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(live().text, 'OSX');
+  win.dispatchEvent(new win.Event('blur'));
+  editor.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await until(() => live().text === 'OSY');
 });

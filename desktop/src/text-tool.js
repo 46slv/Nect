@@ -1,4 +1,5 @@
 import { workspaceIcon } from './ui-icons.js';
+import { capturePointer } from './pointer-capture.js';
 
 export const textVariants = Object.freeze([
   { id: 'horizontal-tb', label: 'Horizontal Text' },
@@ -143,7 +144,8 @@ export function textToolGroup({ root, active, available, activate, create, point
       if (!at.every(Number.isFinite)) return;
       creation = { id: e.pointerId, stage, at, x: e.clientX, y: e.clientY };
       stage.focus({ preventScroll: true });
-      stage.setPointerCapture?.(e.pointerId);
+      // Document pointerup/cancel/blur still finish or clear creation without capture.
+      capturePointer(stage, e.pointerId);
     },
     true,
   );

@@ -118,6 +118,16 @@ test('raw remap fields share numeric behavior and retain sparse Session edits', 
     },
     move = (x = 114) => pointer(document, 'pointermove', x),
     end = (x = 114) => pointer(document, 'pointerup', x);
+  const initial = saved();
+  const blankField = field();
+  blankField.value = '';
+  blankField.focus();
+  blankField.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await tick();
+  assert.equal(edits().length, 0, 'blank blur never creates a zero remap edit');
+  assert.equal(saved(), initial);
+  assert.equal(field().value, '0', 'blank blur restores the authored value');
+  assert.equal(document.querySelector('.status .message').textContent, 'Expected a finite number');
   const before = saved();
   assert.equal(edits().length, 0);
   start(field());
@@ -141,6 +151,16 @@ test('raw remap fields share numeric behavior and retain sparse Session edits', 
   assert.deepEqual(hist(), redoState);
   redo();
   assert.equal(edits()[0].position[0], 10);
+  const existingEdit = saved();
+  const editedField = field('position', 0);
+  editedField.value = '';
+  editedField.focus();
+  editedField.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await tick();
+  assert.equal(edits()[0].position[0], 10, 'blank blur preserves the existing remap edit');
+  assert.equal(saved(), existingEdit);
+  assert.equal(field('position', 0).value, '10');
+  assert.equal(document.querySelector('.status .message').textContent, 'Expected a finite number');
   for (const [component, axis] of [
     ['handleA', 1],
     ['handleB', 0],

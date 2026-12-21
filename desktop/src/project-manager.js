@@ -726,9 +726,21 @@ export function createProjectManager({
       const confirmButton = dialog.querySelector('[data-pm-dialog-confirm]');
       let working = false;
       let settled = false;
+      let composing = false;
+      const resetComposing = () => {
+        composing = false;
+      };
+      const window = doc.defaultView;
+      input.addEventListener('compositionstart', () => {
+        composing = true;
+      });
+      input.addEventListener('compositionend', resetComposing);
+      input.addEventListener('focusout', resetComposing);
+      window?.addEventListener('blur', resetComposing);
       const finish = (result) => {
         if (settled) return;
         settled = true;
+        window?.removeEventListener('blur', resetComposing);
         if (dialog.open) dialog.close();
         dialog.remove();
         resolve(result);
@@ -742,7 +754,7 @@ export function createProjectManager({
       });
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
-        if (working) return;
+        if (working || composing || event.isComposing) return;
         const next = input.value.trim();
         if (!next) {
           errorEl.textContent = 'Enter a name';
@@ -1026,12 +1038,20 @@ export function createProjectManager({
     }
   };
 
+  const folderComposing = new WeakSet();
+  const onFolderCompositionStart = (event) => {
+    if (event.target?.matches?.('[data-pm-folder-name]')) folderComposing.add(event.target);
+  };
+  const onFolderCompositionEnd = (event) => {
+    folderComposing.delete(event.target);
+  };
   const onSubmit = (event) => {
     const form = event.target;
     if (!form || typeof form.matches !== 'function' || !form.matches('[data-pm-folder-form]'))
       return;
     event.preventDefault();
     const input = form.querySelector('[data-pm-folder-name]');
+    if (folderComposing.has(input) || event.isComposing) return;
     void createFolder(input?.value).then((created) => {
       if (!created) sidebarEl.querySelector('[data-pm-folder-name]')?.focus();
     });
@@ -1047,6 +1067,9 @@ export function createProjectManager({
   root.addEventListener('keydown', onKeyDown);
   root.addEventListener('input', onInput);
   root.addEventListener('submit', onSubmit);
+  root.addEventListener('compositionstart', onFolderCompositionStart);
+  root.addEventListener('compositionend', onFolderCompositionEnd);
+  root.addEventListener('focusout', onFolderCompositionEnd);
   doc.addEventListener('click', onDocumentClick);
   renderAll();
 
@@ -1069,6 +1092,9 @@ export function createProjectManager({
       root.removeEventListener('keydown', onKeyDown);
       root.removeEventListener('input', onInput);
       root.removeEventListener('submit', onSubmit);
+      root.removeEventListener('compositionstart', onFolderCompositionStart);
+      root.removeEventListener('compositionend', onFolderCompositionEnd);
+      root.removeEventListener('focusout', onFolderCompositionEnd);
       doc.removeEventListener('click', onDocumentClick);
       for (const dialog of doc.querySelectorAll('.pm-dialog')) dialog.remove();
       root.remove();

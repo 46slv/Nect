@@ -1,5 +1,6 @@
 import { hexToHsl, hslToHex } from './hsl-color-picker.js';
 import { createNumericControlBehavior } from './numeric-control-behavior.js';
+import { capturePointer } from './pointer-capture.js';
 
 // Local input only. The recipe panel owns Preview/Apply and the Session envelope.
 export function createKeyColorC1Draft(
@@ -192,9 +193,8 @@ export function createKeyColorC1Draft(
     if (result.cancelled) finishScrub();
     else if (current.behavior.active) {
       event.preventDefault();
-      try {
-        current.input.setPointerCapture(event.pointerId);
-      } catch {}
+      // Fall back to the document listeners when capture is unavailable.
+      capturePointer(current.input, event.pointerId);
     }
   }
   function onScrubEnd(event) {
@@ -315,8 +315,8 @@ export function createKeyColorC1Draft(
     event.preventDefault();
     field('hsl-s').focus();
     pointer = event.pointerId;
+    if (!capturePointer(canvas, pointer)) pointer = null;
     onActivityChange();
-    canvas.setPointerCapture(pointer);
     fromPlane(event);
   });
   canvas.addEventListener('pointermove', (event) => {
