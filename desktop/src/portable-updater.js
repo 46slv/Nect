@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri, Channel } from '@tauri-apps/api/core';
 
 export const RELEASE_PAGE_URL = 'https://github.com/46slv/Nect/releases/tag/latest-main';
 
@@ -19,9 +19,17 @@ export async function checkForUpdate() {
   return invoke('check_for_update').catch(nativeError);
 }
 
-export async function applyPortableUpdate() {
+export async function applyPortableUpdate(onProgress) {
   if (!isTauri()) throw Error('Portable updates require the Windows desktop app');
-  return invoke('apply_portable_update').catch(nativeError);
+  const progressChannel = new Channel();
+  if (typeof onProgress === 'function') {
+    progressChannel.onmessage = (progress) => {
+      try {
+        onProgress(progress);
+      } catch {}
+    };
+  }
+  return invoke('apply_portable_update', { onProgress: progressChannel }).catch(nativeError);
 }
 
 export async function openReleasePage(url = RELEASE_PAGE_URL) {
@@ -57,16 +65,49 @@ export function createPortableUpdater({
   guardUnsaved = async () => true,
   flushRecovery = async () => {},
   notify = () => {},
+  onStateChange = () => {},
   onDialogOpen = () => {},
   onDialogClose = () => {},
 } = {}) {
   let checking = false;
   let applying = false;
+  let phase = 'idle';
   let autoStarted = false;
   let latestResult = null;
   let activeApp = null;
   let activeDialog = null;
+  let activeDialogStatus = null;
+  let refreshDialogControls = () => {};
   let fallbackReleaseUrl = null;
+  let lastMessage = '';
+  let lastMessageError = false;
+
+  const updateAvailable = () =>
+    latestResult?.status === 'update_available' && Boolean(latestResult.latest);
+
+  function stateSnapshot() {
+    return {
+      checking,
+      applying,
+      phase,
+      result: latestResult,
+      available: updateAvailable(),
+      message: lastMessage,
+      error: lastMessageError,
+    };
+  }
+
+  function emitState() {
+    try {
+      onStateChange(stateSnapshot());
+    } catch {}
+  }
+
+  function notifyMessage(text, bad = false) {
+    lastMessage = text;
+    lastMessageError = Boolean(bad);
+    notify(text, bad);
+  }
 
   function sync(app = activeApp) {
     if (app) activeApp = app;
@@ -90,7 +131,7 @@ export function createPortableUpdater({
     const footer = activeApp.querySelector('footer.status');
     if (!footer) return;
     const existingAction = footer.querySelector('[data-action="review-update"]');
-    const available = latestResult?.status === 'update_available' && latestResult.latest;
+    const available = updateAvailable();
     if (!available) {
       existingAction?.remove();
       return;
@@ -121,24 +162,35 @@ export function createPortableUpdater({
     if (app) activeApp = app;
     if (checking || applying) return null;
     checking = true;
+    phase = 'checking';
+    emitState();
     sync();
-    if (interactive) notify('Checking for updates…');
+    refreshDialogControls();
+    if (interactive) notifyMessage('Checking for updates…');
 
     let outcome;
     try {
       outcome = await checkUpdateFn();
     } catch (error) {
       checking = false;
+      phase = 'idle';
+      emitState();
       sync();
+      refreshDialogControls();
       if (interactive) {
-        notify(error?.message || 'Update check failed.', true);
+        const message = error?.message || 'Update check failed.';
+        notifyMessage(message, true);
+        activeDialogStatus?.(message, true);
       }
       return null;
     }
 
     checking = false;
+    phase = 'idle';
     latestResult = outcome ?? null;
+    emitState();
     sync();
+    refreshDialogControls();
 
     if (!interactive) {
       return outcome ?? null;
@@ -147,25 +199,36 @@ export function createPortableUpdater({
     switch (outcome?.status) {
       case 'update_available': {
         const short = formatShortCommit(outcome.latest?.shortCommit || outcome.latest?.commit);
-        notify(short ? `Update available (${short})` : 'Update available');
+        const message = short ? `Update available (${short})` : 'Update available';
+        notifyMessage(message);
         openUpdateDialog(activeApp);
+        activeDialogStatus?.(`${message}. You can update now.`, false);
+        refreshDialogControls();
         break;
       }
       case 'up_to_date': {
         const short = formatShortCommit(
           outcome.current?.shortCommit || outcome.current?.commit || outcome.latest?.shortCommit,
         );
-        notify(short ? `Nect is up to date (${short})` : 'Nect is up to date');
+        const message = short ? `Nect is up to date (${short})` : 'Nect is up to date';
+        notifyMessage(message);
+        activeDialogStatus?.(`${message}.`, false);
+        refreshDialogControls();
         break;
       }
       case 'dev_build': {
-        notify(
-          outcome.message || 'Development build: automatic updates apply to published main builds.',
-        );
+        const message =
+          outcome.message || 'Development build: automatic updates apply to published main builds.';
+        notifyMessage(message);
+        activeDialogStatus?.(message, false);
+        refreshDialogControls();
         break;
       }
       default: {
-        notify(outcome?.message || 'Update check failed.', true);
+        const message = outcome?.message || 'Update check failed.';
+        notifyMessage(message, true);
+        activeDialogStatus?.(message, true);
+        refreshDialogControls();
         break;
       }
     }
@@ -182,12 +245,22 @@ export function createPortableUpdater({
     return runCheck({ interactive: true, app });
   }
 
+  function handlePrimaryAction(app = activeApp) {
+    if (!isDesktop) return Promise.resolve(null);
+    if (app) activeApp = app;
+    if (updateAvailable()) return Promise.resolve(openUpdateDialog(app));
+    return checkManually(app);
+  }
+
   function openUpdateDialog(app = activeApp) {
     if (app) activeApp = app;
-    if (!isDesktop || latestResult?.status !== 'update_available' || !latestResult.latest) {
+    if (!isDesktop || !updateAvailable()) {
       return null;
     }
-    if (activeDialog?.isConnected) return activeDialog;
+    if (activeDialog?.isConnected) {
+      refreshDialogControls();
+      return activeDialog;
+    }
 
     const latest = latestResult.latest;
     const current = latestResult.current;
@@ -248,23 +321,35 @@ export function createPortableUpdater({
     status.setAttribute('role', 'status');
     form.append(status);
 
+    const progress = doc.createElement('progress');
+    progress.className = 'portable-update-progress';
+    progress.dataset.updateProgress = '';
+    progress.max = 100;
+    progress.hidden = true;
+    form.append(progress);
+
     const footer = doc.createElement('footer');
-    const applyButton = doc.createElement('button');
-    applyButton.type = 'button';
-    applyButton.dataset.updateAction = 'apply';
-    applyButton.textContent = 'Update & Restart';
+    const closeButton = doc.createElement('button');
+    closeButton.type = 'button';
+    closeButton.dataset.updateAction = 'close';
+    closeButton.textContent = 'Later';
+
+    const checkButton = doc.createElement('button');
+    checkButton.type = 'button';
+    checkButton.dataset.updateAction = 'check';
+    checkButton.textContent = 'Check for updates';
 
     const releaseButton = doc.createElement('button');
     releaseButton.type = 'button';
     releaseButton.dataset.updateAction = 'release';
     releaseButton.textContent = 'Open release page';
 
-    const closeButton = doc.createElement('button');
-    closeButton.type = 'button';
-    closeButton.dataset.updateAction = 'close';
-    closeButton.textContent = 'Later';
+    const applyButton = doc.createElement('button');
+    applyButton.type = 'button';
+    applyButton.dataset.updateAction = 'apply';
+    applyButton.textContent = 'Update & Restart';
 
-    footer.append(closeButton, releaseButton, applyButton);
+    footer.append(closeButton, checkButton, releaseButton, applyButton);
     form.append(footer);
     dialog.append(form);
 
@@ -273,13 +358,33 @@ export function createPortableUpdater({
       status.dataset.error = bad ? 'true' : 'false';
     };
 
-    const setBusy = (busy) => {
-      applyButton.disabled = busy;
-      closeButton.disabled = busy;
+    const setProgress = ({ visible, percent = null }) => {
+      progress.hidden = !visible;
+      if (!visible) {
+        progress.removeAttribute('value');
+        return;
+      }
+      if (typeof percent === 'number' && Number.isFinite(percent)) {
+        progress.value = Math.max(0, Math.min(100, percent));
+      } else {
+        progress.removeAttribute('value');
+      }
     };
 
+    const refreshControls = () => {
+      applyButton.disabled = applying || checking || !updateAvailable();
+      closeButton.disabled = applying;
+      checkButton.disabled = applying || checking;
+    };
+    refreshDialogControls = refreshControls;
+    refreshControls();
+
     const cleanup = () => {
-      if (activeDialog === dialog) activeDialog = null;
+      if (activeDialog === dialog) {
+        activeDialog = null;
+        activeDialogStatus = null;
+        refreshDialogControls = () => {};
+      }
       dialog.remove();
       onDialogClose(dialog);
       if (previousFocus?.isConnected && typeof previousFocus.focus === 'function') {
@@ -304,6 +409,14 @@ export function createPortableUpdater({
       else cleanup();
     });
 
+    checkButton.addEventListener('click', async () => {
+      if (applying || checking) return;
+      setStatus('Checking for updates…', false);
+      setProgress({ visible: true, percent: null });
+      refreshControls();
+      await checkManually(activeApp);
+    });
+
     releaseButton.addEventListener('click', async () => {
       const targetUrl = fallbackReleaseUrl || releasePageUrl;
       try {
@@ -311,17 +424,36 @@ export function createPortableUpdater({
       } catch (error) {
         const message = error?.message || 'Could not open release page.';
         setStatus(message, true);
-        notify(message, true);
+        notifyMessage(message, true);
       }
     });
 
+    const handleProgress = (update) => {
+      if (!update || typeof update !== 'object') return;
+      const stage = typeof update.stage === 'string' ? update.stage : '';
+      const rawMessage =
+        typeof update.message === 'string' && update.message.trim()
+          ? update.message.trim()
+          : 'Downloading update…';
+      setStatus(rawMessage, false);
+      if (stage === 'downloading') {
+        const percent = Number.isFinite(Number(update.percent)) ? Number(update.percent) : null;
+        setProgress({ visible: true, percent });
+      } else if (stage === 'restarting') {
+        setProgress({ visible: true, percent: 100 });
+      } else {
+        setProgress({ visible: true, percent: null });
+      }
+    };
+
     applyButton.addEventListener('click', async () => {
-      if (applying) return;
+      if (applying || checking) return;
       dirtyNote.hidden = !isDirty();
       if (hasPendingEdits()) {
         const message = 'Finish or cancel the active edit before updating.';
         setStatus(message, true);
-        notify(message, true);
+        setProgress({ visible: false });
+        notifyMessage(message, true);
         return;
       }
       let approved = false;
@@ -330,55 +462,78 @@ export function createPortableUpdater({
       } catch (error) {
         const message = error?.message || 'Finish or cancel the active edit before updating.';
         setStatus(message, true);
-        notify(message, true);
+        setProgress({ visible: false });
+        notifyMessage(message, true);
         return;
       }
       if (!approved) {
         setStatus('Update cancelled. Your unsaved changes were kept.', false);
+        setProgress({ visible: false });
         return;
       }
       if (hasPendingEdits()) {
         const message = 'Finish or cancel the active edit before updating.';
         setStatus(message, true);
-        notify(message, true);
+        setProgress({ visible: false });
+        notifyMessage(message, true);
         return;
       }
 
       applying = true;
-      setBusy(true);
+      phase = 'downloading';
+      emitState();
+      refreshControls();
       sync();
-      setStatus('Downloading and verifying update…', false);
+      setStatus('Downloading update…', false);
+      setProgress({ visible: true, percent: null });
 
       try {
         await flushRecovery();
-        const applyResult = await applyUpdateFn();
+        const applyResult = await applyUpdateFn(handleProgress);
         if (applyResult?.applied) {
           const message = applyResult.message || 'Update verified. Restarting Nect…';
           setStatus(message, false);
-          notify(message);
+          setProgress({ visible: true, percent: 100 });
+          notifyMessage(message);
           return;
         }
         applying = false;
-        setBusy(false);
+        phase = 'idle';
+        emitState();
+        refreshControls();
         sync();
+        setProgress({ visible: false });
         if (applyResult?.releaseUrl) {
           fallbackReleaseUrl = applyResult.releaseUrl;
         }
         const message = applyResult?.message || 'Could not apply update.';
-        setStatus(message, true);
-        notify(message, true);
+        setStatus(
+          `${message} You can use “Open release page” to download the update manually.`,
+          true,
+        );
+        notifyMessage(message, true);
       } catch (error) {
         applying = false;
-        setBusy(false);
+        phase = 'idle';
+        emitState();
+        refreshControls();
         sync();
+        setProgress({ visible: false });
         const message = error?.message || 'Could not apply update.';
-        setStatus(message, true);
-        notify(message, true);
+        setStatus(
+          `${message} You can use “Open release page” to download the update manually.`,
+          true,
+        );
+        notifyMessage(message, true);
       }
     });
 
     doc.body.append(dialog);
     activeDialog = dialog;
+    activeDialogStatus = (text, bad = false) => {
+      setStatus(text, bad);
+      setProgress({ visible: false });
+    };
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
     onDialogOpen(dialog);
@@ -389,11 +544,8 @@ export function createPortableUpdater({
     sync,
     startAutomaticCheck,
     checkManually,
+    handlePrimaryAction,
     openUpdateDialog,
-    getState: () => ({
-      checking,
-      applying,
-      result: latestResult,
-    }),
+    getState: stateSnapshot,
   };
 }

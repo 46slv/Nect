@@ -1009,6 +1009,14 @@ header {
 .portable-update-status[data-error='true'] {
   color: #983d21;
 }
+.portable-update-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--selection);
+}
+.portable-update-progress[hidden] {
+  display: none;
+}
 .portable-update-dialog footer {
   display: flex;
   justify-content: flex-end;
@@ -6066,6 +6074,29 @@ input[data-color-scrub-step] {
   width: 100%;
   padding: 5px 6px;
   text-align: left;
+}
+.pm-update-region {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pm-update-button {
+  width: 100%;
+  padding: 5px 6px;
+  text-align: left;
+}
+.pm-update-status {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.pm-update-status[data-error='true'] {
+  color: #9d4326;
+}
+.pm-update-status[hidden] {
+  display: none;
 }
 .pm-muted {
   font-size: 11px;

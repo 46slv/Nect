@@ -339,6 +339,159 @@ test('apply failure restores controls and falls back to release page', async () 
   await window.happyDOM.abort();
 });
 
+test('modal progress stages update the status bar and progress element during apply', async () => {
+  const window = new Window();
+  const document = window.document;
+  const app = createEditorShell(document);
+  const notices = [];
+  let progressCallback = null;
+  let resolveApply = null;
+  const updater = createPortableUpdater({
+    isDesktop: true,
+    document,
+    checkForUpdate: async () => SAMPLE_AVAILABLE,
+    applyPortableUpdate: (onProgress) => {
+      progressCallback = onProgress;
+      return new Promise((resolve) => {
+        resolveApply = resolve;
+      });
+    },
+    openReleasePage: async () => {},
+    notify: (text, bad = false) => notices.push({ text, bad }),
+  });
+
+  await updater.checkManually(app);
+  const dialog = document.querySelector('.portable-update-dialog');
+  const applyButton = dialog.querySelector('[data-update-action="apply"]');
+  const progress = dialog.querySelector('[data-update-progress]');
+  const status = dialog.querySelector('output');
+  applyButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(typeof progressCallback, 'function');
+  assert.equal(applyButton.disabled, true);
+  assert.equal(progress.hidden, false);
+
+  progressCallback({
+    stage: 'downloading',
+    message: 'Downloading update… 42%',
+    downloaded: 42,
+    total: 100,
+    percent: 42,
+  });
+  assert.equal(status.textContent, 'Downloading update… 42%');
+  assert.equal(progress.hidden, false);
+  assert.equal(progress.value, 42);
+
+  progressCallback({
+    stage: 'verifying',
+    message: 'Verifying update size and SHA-256…',
+    percent: null,
+  });
+  assert.equal(status.textContent, 'Verifying update size and SHA-256…');
+  assert.equal(progress.hidden, false);
+  assert.equal(progress.hasAttribute('value'), false);
+
+  progressCallback({
+    stage: 'restarting',
+    message: 'Update verified. Restarting Nect…',
+    percent: 100,
+  });
+  assert.equal(status.textContent, 'Update verified. Restarting Nect…');
+  assert.equal(progress.value, 100);
+
+  resolveApply({
+    applied: true,
+    status: 'restarting',
+    message: 'Update verified. Restarting Nect…',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(applyButton.disabled, true);
+  assert.deepEqual(notices.at(-1), {
+    text: 'Update verified. Restarting Nect…',
+    bad: false,
+  });
+  await window.happyDOM.abort();
+});
+
+test('modal Check for updates refreshes status and disables apply when up to date', async () => {
+  const window = new Window();
+  const document = window.document;
+  const app = createEditorShell(document);
+  const notices = [];
+  let result = SAMPLE_AVAILABLE;
+  const updater = createPortableUpdater({
+    isDesktop: true,
+    document,
+    checkForUpdate: async () => result,
+    applyPortableUpdate: async () => ({ applied: true }),
+    openReleasePage: async () => {},
+    notify: (text, bad = false) => notices.push({ text, bad }),
+  });
+
+  await updater.checkManually(app);
+  const dialog = document.querySelector('.portable-update-dialog');
+  const applyButton = dialog.querySelector('[data-update-action="apply"]');
+  const checkButton = dialog.querySelector('[data-update-action="check"]');
+  assert.equal(checkButton.textContent, 'Check for updates');
+  assert.equal(applyButton.disabled, false);
+
+  result = {
+    status: 'up_to_date',
+    current: SAMPLE_AVAILABLE.current,
+    latest: SAMPLE_AVAILABLE.latest,
+    reason: null,
+    message: null,
+  };
+  checkButton.click();
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (/up to date/.test(dialog.querySelector('output').textContent)) break;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.match(dialog.querySelector('output').textContent, /Nect is up to date \(11111111\)/);
+  assert.equal(dialog.querySelector('output').dataset.error, 'false');
+  assert.equal(dialog.querySelector('[data-update-progress]').hidden, true);
+  assert.equal(applyButton.disabled, true);
+  assert.equal(checkButton.disabled, false);
+  assert.equal(notices.at(-1).text, 'Nect is up to date (11111111)');
+  await window.happyDOM.abort();
+});
+
+test('project manager primary action opens available update or runs a manual check', async () => {
+  const window = new Window();
+  const document = window.document;
+  const app = createEditorShell(document);
+  let checkCalls = 0;
+  let result = {
+    status: 'unavailable',
+    current: SAMPLE_AVAILABLE.current,
+    latest: null,
+    reason: 'offline',
+    message: 'Update server is unavailable (offline)',
+  };
+  const updater = createPortableUpdater({
+    isDesktop: true,
+    document,
+    checkForUpdate: async () => {
+      checkCalls++;
+      return result;
+    },
+    applyPortableUpdate: async () => ({ applied: false }),
+    openReleasePage: async () => {},
+  });
+
+  await updater.handlePrimaryAction(app);
+  assert.equal(checkCalls, 1);
+  assert.equal(document.querySelector('.portable-update-dialog'), null);
+  assert.equal(updater.getState().available, false);
+
+  result = SAMPLE_AVAILABLE;
+  await updater.handlePrimaryAction(app);
+  assert.equal(checkCalls, 2);
+  assert.ok(document.querySelector('.portable-update-dialog'));
+  assert.equal(updater.getState().available, true);
+  await window.happyDOM.abort();
+});
+
 test('portable release workflow only publishes main runs after verification and uses exact head_sha', () => {
   const workflow = readFileSync(
     new URL('../../.github/workflows/release-portable.yml', import.meta.url),

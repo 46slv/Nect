@@ -753,3 +753,63 @@ test('library errors surface in the status line without throwing', async (t) => 
   );
   assert.ok(view.$('[data-pm-folder-form]'), 'form stays open on error');
 });
+
+test('project manager shows updater controls visible while the editor is hidden', async (t) => {
+  const win = setupDom(t);
+  const [local] = sampleLocations();
+  const library = createFakeLibrary({
+    locations: [local],
+    defaultLocationId: local.id,
+    listings: { [`${local.id}|`]: { folders: [], files: [] } },
+  });
+  let updateState = { checking: true, applying: false, result: null };
+  let actions = 0;
+  const view = mount(win, library, {
+    options: {
+      update: {
+        getState: () => updateState,
+        onAction: async () => {
+          actions++;
+        },
+      },
+    },
+  });
+  await view.manager.refresh();
+  const initial = view.$('[data-pm-update-action]');
+  assert.ok(initial);
+  assert.equal(initial.textContent, 'Checking for updates…');
+  assert.equal(initial.disabled, true);
+  assert.equal(view.$('[data-pm-update-status]').hidden, true);
+
+  updateState = {
+    checking: false,
+    applying: false,
+    result: {
+      status: 'update_available',
+      latest: { shortCommit: '22222222', commitSubject: 'Fix portable updater' },
+    },
+  };
+  view.manager.syncUpdate();
+  const available = view.$('[data-pm-update-action]');
+  assert.equal(available.textContent, 'Update available (22222222)');
+  assert.equal(available.title, 'Fix portable updater');
+  assert.equal(available.disabled, false);
+  available.click();
+  await tick();
+  assert.equal(actions, 1);
+
+  view.manager.reportUpdateStatus('Update server is unavailable (offline)', true);
+  const status = view.$('[data-pm-update-status]');
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, 'Update server is unavailable (offline)');
+  assert.equal(status.dataset.error, 'true');
+
+  updateState = { checking: false, applying: true, result: updateState.result };
+  view.manager.syncUpdate();
+  assert.equal(view.$('[data-pm-update-action]').textContent, 'Updating Nect…');
+  assert.equal(view.$('[data-pm-update-action]').disabled, true);
+  assert.equal(
+    view.$('[data-pm-update-status]').textContent,
+    'Update server is unavailable (offline)',
+  );
+});
