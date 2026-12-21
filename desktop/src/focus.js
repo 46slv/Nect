@@ -1,5 +1,14 @@
 // Stable editor-control identity across a structural render; no selector interpolation.
 const focusTargets = 'input,select,textarea,button,[tabindex="0"],[data-workspace-focus-target]';
+// Presentation-only dataset flags flip while an expression draft is open; the
+// control itself is the same input and must keep focus across a render.
+const transientDatasetKeys = new Set(['numericExpression', 'scrubStep']);
+function stableDataset(el) {
+  const data = {};
+  for (const [key, value] of Object.entries(el.dataset))
+    if (!transientDatasetKeys.has(key)) data[key] = value;
+  return data;
+}
 function identity(el) {
   const field = el.closest('.field[data-node]');
   const colorRow = el.closest('[data-shared-color-row]');
@@ -12,7 +21,7 @@ function identity(el) {
     id: el.id,
     color: colorAction ? colorRow.dataset.sharedColorRow : undefined,
     label: colorAction ? null : el.getAttribute('aria-label'),
-    data: { ...el.dataset },
+    data: stableDataset(el),
   });
 }
 export function captureFocus(root) {
@@ -24,6 +33,7 @@ export function captureFocus(root) {
     value: el.value,
     cleanNumber:
       el.matches('input[type=number]') && el.value === el.defaultValue && !el.validity.badInput,
+    numericExpression: el.matches('input[data-numeric-expression]'),
     start: el.selectionStart,
     end: el.selectionEnd,
     direction: el.selectionDirection,
@@ -50,6 +60,13 @@ export function restoreFocus(root, state) {
     return;
   }
   el.focus({ preventScroll: true });
+  // An expression draft (-, .5, 1+2) switches a number control to text input.
+  // Reapply that editing mode before carrying its draft into the fresh element.
+  if (state.numericExpression && el.matches('input[type="number"]')) {
+    el.type = 'text';
+    el.inputMode = 'decimal';
+    el.dataset.numericExpression = 'true';
+  }
   // Keep a draft that has not emitted change yet. Committed edits live in the model.
   if (
     !state.cleanNumber &&
