@@ -48,6 +48,7 @@ test('graph wire anchor: a rendered port uses its own center', () => {
   box(head, 101, 101, 262, 38);
   box(input, 90, 150, 12, 12);
   near(resolvePortAnchor(input, 'input'), { x: 96, y: 156 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, undefined);
   near(headerAnchor(node, 'input'), { x: 101, y: 120 });
   near(headerAnchor(node, 'output'), { x: 363, y: 120 });
 });
@@ -72,11 +73,13 @@ test('graph wire anchor: a closed disclosure row anchors at its summary left or 
   near(sectionAnchor(details, 'input'), { x: 386, y: 964 });
   near(sectionAnchor(details, 'output'), { x: 630, y: 964 });
   near(resolvePortAnchor(input, 'input'), { x: 386, y: 964 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, 'summary');
 
   details.open = true;
   assert.equal(enclosingClosedDetails(input), null);
   assert.equal(isPortRendered(input), true);
   near(resolvePortAnchor(input, 'input'), { x: 376, y: 1094 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, undefined);
 });
 
 test('graph wire anchor: nested closed disclosures resolve to the outermost summary', () => {
@@ -129,7 +132,9 @@ test('graph wire anchor: a collapsed node replaces non-header ports with the hea
   box(input, 94, 150, 12, 12);
   box(output, 354, 114, 12, 12);
   near(resolvePortAnchor(input, 'input'), { x: 101, y: 120 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, 'header');
   near(resolvePortAnchor(output, 'output'), { x: 360, y: 120 });
+  assert.equal(resolvePortAnchor(output, 'output').edge, undefined);
 });
 
 test('graph wire anchor: unrendered or hidden ports fall back to the node header', () => {
@@ -143,10 +148,12 @@ test('graph wire anchor: unrendered or hidden ports fall back to the node header
   box(input, 0, 0, 0, 0);
   assert.equal(isPortRendered(input), false);
   near(resolvePortAnchor(input, 'input'), { x: 101, y: 120 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, 'header');
   box(input, 94, 150, 12, 12);
   input.hidden = true;
   assert.equal(isPortRendered(input), false);
   near(resolvePortAnchor(input, 'input'), { x: 101, y: 120 });
+  assert.equal(resolvePortAnchor(input, 'input').edge, 'header');
 });
 
 test('graph wire anchor: viewport points convert through zoom and graph origin', () => {
