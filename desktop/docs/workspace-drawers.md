@@ -1,6 +1,6 @@
 # Workspace drawers, peek rail and boundary chrome
 
-_Last verified against `main` at `56608b18` (2026-12-21, PR #360; geometry from `workspace-panels.js`, `workspace-surfaces.js`, `boundary-controls.js`, `style.css`)._
+_Last verified against `main` at `56608b18` (2026-12-21, PR #360), re-verified by the Refac PR D `style.css` cascade cleanup (computed-style parity and screenshot comparison); geometry from `workspace-panels.js`, `workspace-surfaces.js`, `boundary-controls.js`, `style.css`._
 
 This document is the single UI-shell contract for the Artboard overlay drawers, left Tool Rail, peek rail contour, boundary-bar shoulders and their non-goals. It extends the DEC-47 overlay-drawer principles (archived Notion decision, 2026-11-06) with the current implementation geometry. The Git repository is the specification SSOT; see [SPEC_INDEX.md](SPEC_INDEX.md).
 
@@ -13,6 +13,8 @@ The editor's job is artwork creation and graph editing; the Artboard and Node Gr
 DEC-47 (2026-11-06, with the 2026-11-07 correction) established: (A) a permanent left Tool Rail; (B) Node Graph always full width and never an overlay target; (C) independent left/right Artboard overlay drawers that do not reflow or resize the Artboard when opened; (D) Inspector/Layers/Assets/Colors/Effects/Align as side drawers; (E) edge handle entry that peeks and gently emphasizes on hover/focus/proximity, never hover-only; (F) opening keeps the primary working area, closing restores identical geometry; (G) release panel placement is fixed, not free docking (existing open/close, tab and permitted resize contracts stay separate).
 
 **Geometry determination record (2026-12-21):** the initial approved shape sketch had `viewBox="0 0 58 228"` with a single smooth S-curve (`M0 0 H10 C10 30 12 49 34 68 C51 83 51 145 34 160 C12 179 10 198 10 228 H0 Z`; straight edge inset x≈10, max bulge x≈51, transitions y≈30–83 / 145–198, central active y≈83–145, right side horizontal mirror). The current implementation has intentionally evolved to a parameterized **E-tab** family (`workspaceRailGeometry(height, count)`) with a fixed 6 px joining strip, a concave corner, short tangent, visible diagonal line and convex corner, a 78 px bar coordinate box and a height measured from the live Artboard viewport (fallback 228 px). The DEC-47 principles above remain in force; the numbers in this document are the current canonical geometry. No free docking, floatable pill or context-expanding edge controls were adopted.
+
+**CSS cascade consolidation (Refac PR D):** the old 46/58/72/78 px peek-rail width generations, the old 46/42/58/78 px drawer inset/padding generations and the second `:root` token override block were removed from `desktop/src/style.css`. The stylesheet now declares the final 78 px rail (`width: 78px; gap: 2px`), the measured `--drawer-width` drawer, the 6 px face inset and the R1 material tokens once. `@media`, `@supports`, `@starting-style`, `forced-colors`, `hover: none` and `prefers-reduced-motion` branches remain intact; dynamically generated `.workspace-panel-bar-${side}` and `.vector-marker` (`${kind}-marker`) selectors are deliberately retained. `desktop/tests/style-cascade-parity.test.js` and `desktop/tests/style-cascade-parity.e2e.js` lock the single `:root`, dead-selector absence and the live rail/drawer computed-style contract.
 
 ### Left Tool Rail (permanent)
 

@@ -201,9 +201,10 @@ test('browser runner preserves all 55 original scripts, arguments, order, and CS
     'tests/rectangle-live-corners.e2e.js',
     'tests/measure-guides.e2e.js',
     'tests/curve-numeric-input.e2e.js',
+    'tests/style-cascade-parity.e2e.js',
   ]);
-  assert.equal(browserTestFiles.length, 160);
-  assert.equal(new Set(browserTestFiles).size, 160);
+  assert.equal(browserTestFiles.length, 161);
+  assert.equal(new Set(browserTestFiles).size, 161);
   assert.ok(Object.isFrozen(browserTestFiles));
   const workflow = await readFile(
     new URL('../../.github/workflows/verify-windows.yml', import.meta.url),
