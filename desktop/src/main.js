@@ -1,6 +1,4 @@
 import { workspaceIcon } from './ui-icons.js';
-import { chooseNewProjectSize } from './new-project-dialog.js';
-import { createProjectManager } from './project-manager.js';
 import { projectLibrary, projectLibraryDesktop } from './project-library-client.js';
 import { createLayerClipboardOwner } from './layer-clipboard-owner.js';
 import { samePrivateFontSource } from './private-font-source.js';
@@ -169,6 +167,9 @@ import { arrangeTextInspector, retainTextFontDisclosures } from './text-inspecto
 import { createCanvasOverlays } from './canvas-overlays.js';
 import { createGraphRender } from './graph-render.js';
 import { createInspectorMarkup } from './inspector-markup.js';
+import { createCompositionUi } from './composition-ui.js';
+import { createProjectFlows } from './project-flows.js';
+import { createShortcutRouter } from './shortcut-router.js';
 const graphemeEditingAvailable = typeof Intl.Segmenter === 'function',
   gridOpacitySliderPresentation = parameterPresentation(GRID_OPACITY_SURFACE, 'slider'),
   gridOpacityNumericPresentation = parameterPresentation(GRID_OPACITY_SURFACE, 'numeric');
@@ -989,23 +990,13 @@ import {
   MAX_PROJECT_BYTES,
 } from './fonts.js';
 import {
-  MAX_COMPOSITIONS,
   activeCompositionDocument,
   deserializeCompositionProject,
   migrateLegacyDocumentToCompositionProject,
   serializeCompositionProject,
   validateCompositionProject,
 } from './composition-project-model.js';
-import { importsLiveKeyColors } from './color-slots.js';
 import { directSharedColorUses } from './shared-color-uses.js';
-import {
-  COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION,
-  QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION,
-  COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION,
-  compositionPropertyReferencesInProject,
-  qualifiedColorReferencesInProject,
-  componentCompositionReferencesInProject,
-} from './curve-point-reference.js';
 import { createCompositionSessionOwner } from './composition-session-owner-core.js';
 import {
   blankDocument,
@@ -1954,6 +1945,7 @@ function pruneCompositionViews(compositions) {
   for (const id of collapsedLayerFolders.keys()) if (!ids.has(id)) collapsedLayerFolders.delete(id);
 }
 const selectionHistory = new WeakMap();
+let compositionInteractionEpoch = 0;
 const viewNeutralHistory = new WeakMap();
 const deletedCompositionHistory = new WeakMap();
 function rememberViewNeutralHistory(before, after) {
@@ -1982,9 +1974,6 @@ function restoreDeletedCompositionView(record) {
   if (record && history.entryToken === record.before && record.view)
     compositionViewStates.save(record.compositionId, record.view);
 }
-let focusedCompositionTabId = null,
-  tabRenderSession = null,
-  tabRenderCompositionId = null;
 function closeTransientPanels(except = '') {
   if (except !== 'grid') gridOpen = false;
   if (except !== 'layout') layoutOpen = false;
@@ -2468,17 +2457,7 @@ const remapOutputEdited = new WeakSet();
 const tabSelectedNumericInputs = new WeakSet();
 let restoringControlFocus = false;
 let tabFocusExpected = false;
-app.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.key !== 'Tab') return;
-    tabFocusExpected = true;
-    setTimeout(() => {
-      tabFocusExpected = false;
-    }, 0);
-  },
-  true,
-);
+app.addEventListener('keydown', (event) => tabFocusKeydown(event), true);
 const reserveNumericInput = (event) => {
   if (
     !restoringControlFocus &&
@@ -3083,46 +3062,7 @@ function moveRepeaterAngle(event) {
   renderRepeaterAnglePresentations(d.capture, parameter, d.presentations);
   updateCanvas();
 }
-app.addEventListener(
-  'keydown',
-  (event) => {
-    const control = event.target.closest?.('[data-repeater-angle]');
-    if (!control || event.isComposing || anyComposing() || event.ctrlKey || event.metaKey) return;
-    const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
-    if (!direction) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const context = repeaterAngleContext(control);
-    if (!context || deletionBusy() || variableAction || osTextDrafts.size) return;
-    let token = beginGraphGesture(context.target);
-    if (!token) return;
-    try {
-      token = session.dispatch({
-        ...session.state,
-        type: 'update-gesture',
-        payload: {
-          ...token,
-          update: {
-            value:
-              context.q.value +
-              direction *
-                (event.altKey
-                  ? GEOMETRY_REPEATER_ROTATION_SURFACE.edit.fineStep
-                  : event.shiftKey
-                    ? GEOMETRY_REPEATER_ROTATION_SURFACE.edit.coarseStep
-                    : GEOMETRY_REPEATER_ROTATION_SURFACE.edit.step),
-          },
-        },
-      });
-      session.dispatch({ ...session.state, type: 'commit-gesture', payload: token });
-    } catch (error) {
-      session.dispatch({ ...session.state, type: 'cancel-gesture', payload: token });
-      notify(error.message, true);
-    }
-    render();
-  },
-  true,
-);
+app.addEventListener('keydown', (event) => repeaterAngleKeydown(event), true);
 const remapOutputScopes = new WeakMap();
 let remapSelectionKey = '',
   remapSelectionEpoch = 0;
@@ -3659,6 +3599,16 @@ function renderContext(reads, writes = {}, helpers = {}) {
     });
   return Object.assign(target, helpers);
 }
+
+function bindState(spec, helpers = {}) {
+  const reads = {},
+    writes = {};
+  for (const [name, read, write] of spec) {
+    reads[name] = read;
+    if (write) writes[name] = write;
+  }
+  return renderContext(reads, writes, helpers);
+}
 const inspectorMarkupModule = createInspectorMarkup(
   renderContext(
     {
@@ -3903,6 +3853,307 @@ const {
   graphOverviewPoint,
   moveGraphOverview,
 } = graphRender;
+const compositionUi = createCompositionUi(
+  bindState(
+    [
+      ['session', () => session],
+      ['history', () => history],
+      ['documents', () => documents],
+      ['sharedColors', () => sharedColors],
+      ['variableAction', () => variableAction, (v) => (variableAction = v)],
+      ['variableBridge', () => variableBridge, (v) => (variableBridge = v)],
+      ['editorPicker', () => editorPicker],
+      ['fontRequest', () => fontRequest],
+      ['activeLayer', () => activeLayer, (v) => (activeLayer = v)],
+      ['selected', () => selected, (v) => (selected = v)],
+      ['selection', () => selection, (v) => (selection = v)],
+      ['artworkTarget', () => artworkTarget, (v) => (artworkTarget = v)],
+      ['artworkSelection', () => artworkSelection, (v) => (artworkSelection = v)],
+      ['pointSelection', () => pointSelection, (v) => (pointSelection = v)],
+      ['pointFocus', () => pointFocus, (v) => (pointFocus = v)],
+      ['selectedGuide', () => selectedGuide, (v) => (selectedGuide = v)],
+      ['zoom', () => zoom, (v) => (zoom = v)],
+      ['canvasFit', () => canvasFit, (v) => (canvasFit = v)],
+      ['pan', () => pan, (v) => (pan = v)],
+      ['graphZoom', () => graphZoom, (v) => (graphZoom = v)],
+      ['graphFitInset', () => graphFitInset, (v) => (graphFitInset = v)],
+      ['tool', () => tool, (v) => (tool = v)],
+      ['viewerState', () => viewerState, (v) => (viewerState = v)],
+      [
+        'compositionInteractionEpoch',
+        () => compositionInteractionEpoch,
+        (v) => (compositionInteractionEpoch = v),
+      ],
+    ],
+    {
+      app,
+      isDesktop: () => desktop,
+      openFile,
+      MAX_PROJECT_BYTES,
+      notify,
+      render,
+      updateDocumentStatus,
+      resetTransient,
+      selectionSnapshot,
+      deserializeProject,
+      pruneCompositionViews,
+      rememberDeletedComposition,
+      restoreDeletedCompositionView,
+      createVariableDocumentPreparer: () => createVariableDocumentPreparer(),
+      createVariablePreparationController,
+      variableError,
+      cancelVariableAction,
+      compositionActionBusy: (...a) => compositionActionBusy(...a),
+      colorUseNavigationBusy: (...a) => colorUseNavigationBusy(...a),
+      editingControl: (target) => editingControl(target),
+      compositionViewDefaults,
+      compositionViewStates,
+      selectionHistory,
+      lifecycle,
+    },
+  ),
+);
+const {
+  renderCompositionTablist,
+  focusCompositionTab,
+  activateCompositionTab,
+  switchActiveComposition,
+  saveCompositionViewState,
+  restoreCompositionViewState,
+  renameCompositionDialog,
+  deleteCompositionDialog,
+  openCompositionImportDialog,
+  captureCompositionDeletionAuthority,
+  assertCompositionDeletionAuthority,
+  dispatchCompositionDeletion,
+  dispatchDeletedCompositionHistory,
+  installCompositionEvents,
+} = compositionUi;
+const projectFlows = createProjectFlows(
+  bindState(
+    [
+      ['session', () => session],
+      ['history', () => history],
+      ['documents', () => documents],
+      ['fonts', () => fonts],
+      ['recovery', () => recovery],
+      ['portableUpdater', () => portableUpdater],
+      ['libraryEnabled', () => libraryEnabled],
+      ['libraryState', () => libraryState, (v) => (libraryState = v)],
+      ['projectManagerHost', () => projectManagerHost, (v) => (projectManagerHost = v)],
+      ['projectManager', () => projectManager, (v) => (projectManager = v)],
+      ['projectManagerActive', () => projectManagerActive, (v) => (projectManagerActive = v)],
+      [
+        'projectManagerStartupStarted',
+        () => projectManagerStartupStarted,
+        (v) => (projectManagerStartupStarted = v),
+      ],
+      ['openRequest', () => openRequest, (v) => (openRequest = v)],
+      ['closeFinalizing', () => closeFinalizing, (v) => (closeFinalizing = v)],
+      ['closeGuardReady', () => closeGuardReady, (v) => (closeGuardReady = v)],
+      ['closeGuardFailed', () => closeGuardFailed, (v) => (closeGuardFailed = v)],
+      ['startupBodyInert', () => startupBodyInert],
+      ['artboardUnit', () => artboardUnit, (v) => (artboardUnit = v)],
+      ['selected', () => selected, (v) => (selected = v)],
+      ['artworkTarget', () => artworkTarget, (v) => (artworkTarget = v)],
+      ['artworkSelection', () => artworkSelection, (v) => (artworkSelection = v)],
+      ['selection', () => selection, (v) => (selection = v)],
+      ['tool', () => tool, (v) => (tool = v)],
+      ['needsRender', () => needsRender],
+    ],
+    {
+      app,
+      esc,
+      isDesktop: () => desktop,
+      openFile,
+      listRecovery,
+      readRecovery,
+      projectLibrary,
+      notify,
+      render,
+      updateDocumentStatus,
+      confirmReplace,
+      readDocument,
+      preflightImages,
+      deserializeProject,
+      prepareOpenDocument,
+      replaceDocument,
+      serializeProject,
+      closeInputBlocked,
+      closeHasPendingEdits,
+      scheduleRender,
+      registerClose,
+    },
+  ),
+);
+const {
+  updateProjectThumbnail,
+  enterProjectManager,
+  leaveProjectManager,
+  runNewProjectFlow,
+  openProjectFileFlow,
+  saveProjectFlow,
+  startRecoveryAcceptanceWhenReady,
+  registerProjectCloseGuard,
+} = projectFlows;
+const shortcutRouter = createShortcutRouter(
+  bindState(
+    [
+      ['graphOverviewOpen', () => graphOverviewOpen, (v) => (graphOverviewOpen = v)],
+      ['altMeasureHeld', () => altMeasureHeld, (v) => (altMeasureHeld = v)],
+      [
+        'measureEscapeSuppressed',
+        () => measureEscapeSuppressed,
+        (v) => (measureEscapeSuppressed = v),
+      ],
+      ['nodeContextMenu', () => nodeContextMenu],
+      ['graphPanJoystick', () => graphPanJoystick],
+      ['nodeGroupView', () => nodeGroupView],
+      ['drag', () => drag],
+      ['wiring', () => wiring],
+      ['penDraft', () => penDraft],
+      ['penId', () => penId, (v) => (penId = v)],
+      ['nameEdit', () => nameEdit],
+      ['selection', () => selection, (v) => (selection = v)],
+      ['selected', () => selected, (v) => (selected = v)],
+      ['artworkTarget', () => artworkTarget, (v) => (artworkTarget = v)],
+      ['artworkSelection', () => artworkSelection, (v) => (artworkSelection = v)],
+      ['characterEdit', () => characterEdit, (v) => (characterEdit = v)],
+      ['selectedGuide', () => selectedGuide, (v) => (selectedGuide = v)],
+      ['pointSelection', () => pointSelection, (v) => (pointSelection = v)],
+      ['tool', () => tool, (v) => (tool = v)],
+      ['layoutDraft', () => layoutDraft, (v) => (layoutDraft = v)],
+      ['layoutPreview', () => layoutPreview, (v) => (layoutPreview = v)],
+      ['snapMatches', () => snapMatches, (v) => (snapMatches = v)],
+      ['graphZoom', () => graphZoom],
+      ['zoom', () => zoom],
+      ['graphHeight', () => graphHeight, (v) => (graphHeight = v)],
+      ['textPreview', () => textPreview, (v) => (textPreview = v)],
+      ['canvasTextEdit', () => canvasTextEdit, (v) => (canvasTextEdit = v)],
+      ['needsRender', () => needsRender],
+      ['variableAction', () => variableAction],
+      ['message', () => message],
+      ['history', () => history],
+      ['session', () => session],
+      ['documents', () => documents],
+      ['projectManagerActive', () => projectManagerActive],
+      ['gridOpen', () => gridOpen],
+      ['layoutOpen', () => layoutOpen],
+      ['guidesOpen', () => guidesOpen],
+      ['tabFocusExpected', () => tabFocusExpected, (v) => (tabFocusExpected = v)],
+      ['sourcePicker', () => sourcePicker],
+    ],
+    {
+      app,
+      current,
+      notify,
+      render,
+      scheduleRender,
+      editingControl: (target) => editingControl(target),
+      artworkDrag: () => artworkDrag(),
+      directionDrag: () => directionDrag(),
+      numericRegistry,
+      numericInputDrafts,
+      remapOutputEdited,
+      textDrafts,
+      osTextDrafts,
+      lifecycle,
+      selectionHistory,
+      layerClipboard,
+      pairContext,
+      characterContext,
+      selectedNode,
+      anyComposing,
+      navigationBusy,
+      navigationExcluded,
+      deletionBusy,
+      selectedPointIds,
+      updateGraphOverview,
+      updateGraphBounds,
+      updateNavigation,
+      syncMeasureHover,
+      clearMeasureHover,
+      clearMeasureDrag,
+      cancelInteraction,
+      cancelPointSpacing,
+      cancelPointDelta,
+      stagePointDelta,
+      applyPointDelta,
+      finishNameEdit,
+      beginNameEdit,
+      beginFolderNameEdit,
+      commitOsText,
+      finishPenDraft,
+      discardPenDraft,
+      commandChange,
+      deleteArtwork,
+      artworkMove,
+      movePointer,
+      moveGraphNodes,
+      stepHistory,
+      editGuides,
+      updateCanvas,
+      duplicateGraphNodes,
+      copyGraphNodes,
+      pasteGraphNodes,
+      closeNodeContextMenu,
+      openNodeContextMenu,
+      openGraphBackgroundMenu,
+      nodeGroupAction,
+      fitGraph,
+      fitArtboard,
+      zoomGraph,
+      zoomCanvas,
+      fitCanvas,
+      closeTransientPanels,
+      cancelGridOpacity,
+      duplicateFocusedLayer,
+      runNewProjectFlow,
+      runShortcutCommand,
+      directPointContext,
+      selectionSnapshot,
+      compositionActionBusy: (...a) => compositionActionBusy(...a),
+      repeaterAngleContext,
+      beginGraphGesture,
+      sourceNavigationAction,
+      openNodePicker,
+      openFontPicker,
+      nativeTextSelection: (el) => nativeTextSelection(el),
+      settleNativeTextMovement,
+      getNativeTextMovements: () => nativeTextMovements,
+      graphemeEditingAvailable,
+    },
+  ),
+);
+const {
+  tabFocusKeydown,
+  repeaterAngleKeydown,
+  sourceNavEscapeKeydown,
+  pickerKeydown,
+  nodePickerShortcutKeydown,
+  nativeTextKeydown,
+  nativeTextKeyup,
+  canvasMoveDetailsEscape,
+  osTextKeydown,
+  graphOverviewKeydown,
+  measurePointerKeydown,
+  measurePointerKeyup,
+  nodeGroupKeydown,
+  nodeContextMenuKeydown,
+  contextMenuKeyKeydown,
+  graphClipboardKeydown,
+  graphDuplicateKeydown,
+  viewportZoomKeydown,
+  nodeModifierKey,
+  gradientModifierKey,
+  globalKeydown,
+  globalCommandKeydown,
+  splitterKeydown,
+  shiftKeyup,
+  gridOpacityKeydown,
+  layerRowClipboardKeydown,
+  menuEscapeKeydown,
+} = shortcutRouter;
 // Root entry points stay declared in main.js so source-instrumented DOM tests can
 // observe every graph draw/bounds pass while the implementation lives in graph-render.js.
 function drawWires() {
@@ -4567,13 +4818,7 @@ function pickEyedropper(event) {
   return !!result;
 }
 
-app.addEventListener('keydown', (event) => {
-  const details = event.target.closest?.('.canvas-move-details[open]');
-  if (event.key !== 'Escape' || !details) return;
-  event.preventDefault();
-  event.stopPropagation();
-  details.open = false;
-});
+app.addEventListener('keydown', canvasMoveDetailsEscape);
 
 function mountSelectionViewers(doc, l, n, results) {
   for (const element of app.querySelectorAll('.viewer-tabs, .node-viewers')) element.remove();
@@ -6363,24 +6608,7 @@ app.addEventListener(
   true,
 );
 
-app.addEventListener(
-  'keydown',
-  (event) => {
-    if (
-      event.key !== 'Escape' ||
-      event.isComposing ||
-      lifecycle.isTextComposing() ||
-      !sourcePicker ||
-      !event.target.closest?.('.source-navigation')
-    )
-      return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const cancel = app.querySelector('[data-source-nav="cancel"]');
-    if (cancel) sourceNavigationAction(cancel);
-  },
-  true,
-);
+app.addEventListener('keydown', sourceNavEscapeKeydown, true);
 
 function revealNode(id) {
   requestAnimationFrame(() =>
@@ -6660,46 +6888,8 @@ app.addEventListener(
   },
   true,
 );
-app.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.isComposing || event.keyCode === 229 || lifecycle.isTextComposing()) return;
-    const control = event.target.closest?.(
-      '#add-node, [data-change-font], [data-font], [data-character-style="font"]',
-    );
-    if (!control || control.disabled || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key) && event.key.length !== 1)
-      return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    control.id === 'add-node'
-      ? openNodePicker()
-      : openFontPicker(control, event.key.length === 1 && event.key !== ' ' ? event.key : '');
-  },
-  true,
-);
-document.addEventListener(
-  'keydown',
-  (event) => {
-    if (
-      !(event.ctrlKey && event.code === 'Space') ||
-      event.altKey ||
-      event.shiftKey ||
-      event.metaKey ||
-      event.repeat ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      lifecycle.isTextComposing() ||
-      editingControl(event.target) ||
-      event.target.closest('dialog')
-    )
-      return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    openNodePicker();
-  },
-  true,
-);
+app.addEventListener('keydown', pickerKeydown, true);
+document.addEventListener('keydown', nodePickerShortcutKeydown, true);
 function deletionBusy() {
   return !!(penDraft || navigationBusy() || nameEdit || document.querySelector('dialog[open]'));
 }
@@ -7239,544 +7429,6 @@ async function confirmReplace(action = 'opening another document') {
   updateDocumentStatus();
   return accepted;
 }
-function projectStorage() {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-function isProjectLibraryState(value) {
-  return !!(
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Array.isArray(value.locations) &&
-    Array.isArray(value.recentFiles) &&
-    value.fileAssociation &&
-    typeof value.fileAssociation === 'object'
-  );
-}
-function managerErrorMessage(error) {
-  return error && typeof error === 'object' && 'message' in error
-    ? String(error.message)
-    : String(error ?? 'Operation failed');
-}
-function updateProjectThumbnail(path) {
-  if (!libraryEnabled || typeof path !== 'string' || !path) return Promise.resolve(false);
-  let svg;
-  try {
-    svg = exportSVG(
-      activeCompositionDocument(session.projectSnapshot(), session.activeCompositionId),
-      fonts,
-    );
-  } catch {
-    return Promise.resolve(false);
-  }
-  if (typeof svg !== 'string' || !svg.trimStart().startsWith('<svg')) return Promise.resolve(false);
-  try {
-    return Promise.resolve(projectLibrary.saveThumbnail(path, svg)).catch(() => false);
-  } catch {
-    return Promise.resolve(false);
-  }
-}
-function ensureProjectManager() {
-  if (!libraryEnabled) return null;
-  if (projectManager) return projectManager;
-  projectManagerHost = document.createElement('div');
-  projectManagerHost.className = 'project-manager-host';
-  projectManagerHost.hidden = true;
-  document.body.append(projectManagerHost);
-  projectManager = createProjectManager({
-    container: projectManagerHost,
-    document,
-    storage: projectStorage(),
-    library: {
-      getState: () => projectLibrary.getState(),
-      ensureDefaultLocation: () => projectLibrary.ensureDefaultLocation(),
-      pickAndAddLocation: () => projectLibrary.pickAndAddLocation(),
-      setDefaultLocation: (id) => projectLibrary.setDefaultLocation(id),
-      renameLocation: (id, name) => projectLibrary.renameLocation(id, name),
-      removeLocation: (id) => projectLibrary.removeLocation(id),
-      listEntries: (locationId, subpath) => projectLibrary.listEntries(locationId, subpath),
-      createFolder: (locationId, subpath, folderName) =>
-        projectLibrary.createFolder(locationId, subpath, folderName),
-      renameProject: (path, newName) => projectLibrary.renameProject(path, newName),
-      duplicateProject: (path) => projectLibrary.duplicateProject(path),
-      deleteProject: (path) => projectLibrary.deleteProject(path),
-      revealProject: (path) => projectLibrary.revealProject(path),
-      registerFileAssociation: () => projectLibrary.registerFileAssociation(),
-      getRecoveryCount: async () => {
-        try {
-          const copies = await listRecovery();
-          return Array.isArray(copies) ? copies.length : 0;
-        } catch {
-          return 0;
-        }
-      },
-    },
-    onOpenProject: (path) => openLibraryPath(path),
-    onOpenFile: () => openProjectFileFlow({ fromManager: true }),
-    onNewProject: () => runNewProjectFlow({ fromManager: true }),
-    onOpenRecovery: async () => {
-      const restored = await showRecoveryCopies(false);
-      if (restored) leaveProjectManager();
-    },
-    onStateChange: (state) => {
-      if (isProjectLibraryState(state)) libraryState = state;
-    },
-    onError: (message) => notify(message, true),
-    update: {
-      getState: () => portableUpdater.getState(),
-      onAction: () => portableUpdater.handlePrimaryAction(app),
-    },
-  });
-  return projectManager;
-}
-function showProjectManager() {
-  if (!libraryEnabled) return;
-  const controller = ensureProjectManager();
-  if (!controller) return;
-  projectManagerActive = true;
-  if (projectManagerHost) projectManagerHost.hidden = false;
-  app.hidden = true;
-  document.body.classList.add('project-manager-active');
-  controller.syncUpdate?.();
-  void controller.refresh();
-}
-function leaveProjectManager() {
-  if (!projectManagerActive) return;
-  projectManagerActive = false;
-  if (projectManagerHost) projectManagerHost.hidden = true;
-  app.hidden = false;
-  document.body.classList.remove('project-manager-active');
-  portableUpdater.sync(app);
-}
-async function refreshLibraryState() {
-  const next = await projectLibrary.getState();
-  if (isProjectLibraryState(next)) libraryState = next;
-  return isProjectLibraryState(next) ? next : libraryState;
-}
-async function addProjectLocationForDialog() {
-  if (!libraryEnabled) return null;
-  const added = await projectLibrary.pickAndAddLocation();
-  if (!added) return null;
-  const next = await refreshLibraryState();
-  return {
-    locations: next?.locations || [added],
-    defaultLocationId: next?.defaultLocationId ?? null,
-    ...(added?.id ? { addedId: added.id } : {}),
-  };
-}
-async function enterProjectManager() {
-  if (!libraryEnabled || projectManagerActive) return;
-  if (!(await confirmReplace('returning to the project manager'))) return;
-  if (documents.hasPendingEdits()) return;
-  if (documents.dirty) {
-    documents.saved = documents.observe();
-    documents.savedRevision = documents.revision;
-    updateDocumentStatus();
-  }
-  showProjectManager();
-}
-async function runNewProjectFlow({ fromManager = false } = {}) {
-  if (documents.saving || documents.transitioning || document.querySelector('dialog[open]'))
-    return false;
-  const owner = session,
-    state = owner.state,
-    projectRevision = owner.projectRevision,
-    compositionId = owner.activeCompositionId,
-    generation = documents.generation,
-    isCurrent = () =>
-      session === owner &&
-      documents.generation === generation &&
-      owner.projectRevision === projectRevision &&
-      owner.activeCompositionId === compositionId &&
-      owner.state.sessionId === state.sessionId &&
-      owner.state.expectedRevision === state.expectedRevision &&
-      !documents.hasPendingEdits();
-  let context = null;
-  if (libraryEnabled) {
-    try {
-      await refreshLibraryState();
-    } catch {}
-    const managerContext = fromManager ? projectManager?.getContext?.() : null;
-    const locations = Array.isArray(libraryState?.locations) ? libraryState.locations : [];
-    const defaultId =
-      libraryState?.defaultLocationId &&
-      locations.some((location) => location.id === libraryState.defaultLocationId)
-        ? libraryState.defaultLocationId
-        : null;
-    const selectedId =
-      managerContext?.locationId &&
-      locations.some((location) => location.id === managerContext.locationId)
-        ? managerContext.locationId
-        : defaultId || locations[0]?.id || null;
-    context = {
-      locations,
-      defaultLocationId: defaultId,
-      selectedLocationId: selectedId,
-      subpath: managerContext?.subpath || '',
-    };
-  }
-  const blank = blankDocument();
-  const size = await chooseNewProjectSize({
-    width: blank.width,
-    height: blank.height,
-    isCurrent,
-    unit: 'px',
-    desktop: libraryEnabled,
-    locations: context?.locations,
-    defaultLocationId: context?.defaultLocationId,
-    selectedLocationId: context?.selectedLocationId,
-    subpath: context?.subpath,
-    storage: projectStorage(),
-    onAddLocation: libraryEnabled ? addProjectLocationForDialog : undefined,
-  });
-  if (!size) return false;
-  if (!isCurrent()) throw Error('Project changed. Start New again.');
-  if (!fromManager && !(await confirmReplace('creating a new document'))) return false;
-  if (!isCurrent()) throw Error('Project changed. Start New again.');
-  const projectName =
-    typeof size.name === 'string' && size.name.trim() ? size.name.trim() : 'Untitled';
-  const unit = ARTBOARD_UNITS.includes(size.unit) ? size.unit : 'px';
-  const project = migrateLegacyDocumentToCompositionProject({
-    ...blank,
-    width: size.width,
-    height: size.height,
-    name: projectName,
-  });
-  let binding = null;
-  if (libraryEnabled && size.locationId) {
-    let created = null;
-    try {
-      created = await projectLibrary.createProject({
-        locationId: size.locationId,
-        subpath: size.subpath || '',
-        projectName,
-        contents: serializeProject(project),
-      });
-    } catch (error) {
-      notify(managerErrorMessage(error), true);
-      return false;
-    }
-    if (!created?.binding?.token) {
-      notify('Project could not be created', true);
-      return false;
-    }
-    binding = created.binding;
-  }
-  replaceDocument(project, binding ? { binding, saved: true } : {});
-  artboardUnit = unit;
-  selected = null;
-  artworkTarget = null;
-  artworkSelection = new Set();
-  selection = new Set();
-  tool = 'select';
-  leaveProjectManager();
-  notify(
-    binding
-      ? `Project created · ${binding.path}`
-      : 'New blank document · add artwork or graph nodes',
-  );
-  render(true);
-  if (binding?.path) void updateProjectThumbnail(binding.path);
-  document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
-  return true;
-}
-async function openLibraryPath(path) {
-  if (typeof path !== 'string' || !path) return false;
-  const request = ++openRequest,
-    before = readDocument(),
-    generation = documents.generation;
-  const opened = await projectLibrary.openFromPath(path);
-  try {
-    if (request !== openRequest || generation !== documents.generation) return false;
-    if (readDocument() !== before)
-      throw Error('Document changed while reading; open the file again');
-    if (!opened) return false;
-    const next = deserializeProject(opened.contents);
-    await preflightImages(next);
-    if (
-      request !== openRequest ||
-      generation !== documents.generation ||
-      documents.hasPendingEdits() ||
-      readDocument() !== before
-    )
-      throw Error('Document changed while reading; open the file again');
-    await prepareOpenDocument(next, { binding: opened.binding, saved: true });
-    leaveProjectManager();
-    render(true);
-    notify('Project restored');
-    return true;
-  } finally {
-    await documents.releaseUnused(opened?.binding);
-  }
-}
-async function openProjectFileFlow({ fromManager = false } = {}) {
-  if (!fromManager && !(await confirmReplace())) return false;
-  if (desktop) {
-    const request = ++openRequest,
-      before = readDocument(),
-      generation = documents.generation;
-    const opened = await openFile();
-    try {
-      if (request !== openRequest || generation !== documents.generation) return false;
-      if (readDocument() !== before)
-        throw Error('Document changed while reading; open the file again');
-      if (opened !== null) {
-        const next = deserializeProject(opened.contents);
-        await preflightImages(next);
-        if (
-          request !== openRequest ||
-          generation !== documents.generation ||
-          documents.hasPendingEdits() ||
-          readDocument() !== before
-        )
-          throw Error('Document changed while reading; open the file again');
-        await prepareOpenDocument(next, { binding: opened.binding, saved: true });
-        leaveProjectManager();
-        render(true);
-        notify('Project restored');
-        return true;
-      }
-      return false;
-    } finally {
-      // Accepted tokens stay active; every rejected/stale Open is retired.
-      await documents.releaseUnused(opened?.binding);
-    }
-  } else {
-    document.querySelector('#open-file').value = '';
-    document.querySelector('#open-file').click();
-    return false;
-  }
-}
-async function handleOpenFileEvent(path) {
-  if (typeof path !== 'string' || !path || closeInputBlocked()) return;
-  try {
-    if (projectManagerActive) {
-      await openLibraryPath(path);
-      return;
-    }
-    if (!(await confirmReplace('opening a project'))) return;
-    await openLibraryPath(path);
-  } catch (error) {
-    const message = managerErrorMessage(error);
-    notify(message, true);
-    if (projectManagerActive) projectManager?.reportError?.(message);
-  }
-}
-async function initializeProjectLibraryStartup() {
-  if (!libraryEnabled || projectManagerStartupStarted) return false;
-  projectManagerStartupStarted = true;
-  let state;
-  try {
-    state = await projectLibrary.getState();
-  } catch {
-    return false;
-  }
-  if (!isProjectLibraryState(state)) return false;
-  libraryState = state;
-  void projectLibrary
-    .listenOpenFile((path) => {
-      void handleOpenFileEvent(path);
-    })
-    .catch(() => {});
-  let startupPath = null;
-  try {
-    startupPath = await projectLibrary.consumeStartupOpenFile();
-  } catch {
-    startupPath = null;
-  }
-  if (typeof startupPath === 'string' && startupPath) {
-    try {
-      if (await openLibraryPath(startupPath)) return true;
-    } catch (error) {
-      notify(managerErrorMessage(error), true);
-    }
-  }
-  startupRecoveryPending = false;
-  if (documents.dirty) {
-    documents.saved = documents.observe();
-    documents.savedRevision = documents.revision;
-    updateDocumentStatus();
-  }
-  showProjectManager();
-  return true;
-}
-async function openCompositionImportDialog() {
-  if (variableAction) throw Error('Finish or cancel variable font preparation first');
-  if (documents.hasPendingEdits()) throw Error('Finish or cancel the active edit first');
-  const owner = session,
-    envelope = session.state,
-    projectRevision = session.projectRevision,
-    generation = documents.generation;
-  const opened = desktop
-    ? await openFile()
-    : await new Promise((resolve, reject) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json,application/json';
-        input.hidden = true;
-        let claimed = false;
-        const claim = () => {
-          if (claimed) return false;
-          claimed = true;
-          input.onchange = null;
-          input.oncancel = null;
-          input.remove();
-          return true;
-        };
-        input.oncancel = () => {
-          if (claim()) resolve(null);
-        };
-        input.onchange = async () => {
-          if (!claim()) return;
-          try {
-            const file = input.files?.[0];
-            if (file && file.size > MAX_PROJECT_BYTES) throw Error('Project exceeds 50 MB');
-            resolve(file ? { name: file.name, contents: await file.text() } : null);
-          } catch (error) {
-            reject(error);
-          }
-        };
-        try {
-          document.body.append(input);
-          input.click();
-        } catch (error) {
-          if (claim()) reject(error);
-        }
-      });
-  if (!opened) return;
-  let source;
-  try {
-    if (new TextEncoder().encode(opened.contents).byteLength > MAX_PROJECT_BYTES)
-      throw Error('Project exceeds 50 MB');
-    source = deserializeProject(opened.contents);
-  } catch (error) {
-    notify('Composition import rejected; current document preserved: ' + error.message, true);
-    return;
-  } finally {
-    await documents.releaseUnused(opened.binding);
-  }
-  const assertImportCurrent = () => {
-    if (
-      session !== owner ||
-      session.state.sessionId !== envelope.sessionId ||
-      session.state.expectedRevision !== envelope.expectedRevision ||
-      session.projectRevision !== projectRevision ||
-      documents.generation !== generation ||
-      documents.hasPendingEdits()
-    )
-      throw Error('Project changed while reading; import the file again');
-  };
-  assertImportCurrent();
-  const dialog = document.createElement('dialog');
-  dialog.className = 'composition-import-dialog';
-  dialog.innerHTML =
-    '<form method="dialog"><h3>Project compositions</h3><fieldset><legend>Compositions to add</legend><div class="composition-import-choices" data-composition-choice></div><div class="composition-import-selection"><button type="button" data-composition-select-all>Select all</button><button type="button" data-composition-select-none>Clear</button></div></fieldset><output role="status"></output><footer><button type="button" value="cancel">Cancel</button><button type="button" data-composition-capture hidden>Capture Key colors &amp; import</button><button value="import">Import</button></footer></form>';
-  const choices = dialog.querySelector('[data-composition-choice]');
-  const status = dialog.querySelector('output');
-  const importButton = dialog.querySelector('button[value="import"]');
-  const captureButton = dialog.querySelector('[data-composition-capture]');
-  const destination = session.projectSnapshot(),
-    destinationHasKeyColors = Object.hasOwn(destination, 'keyColorRecipe'),
-    remaining = MAX_COMPOSITIONS - destination.compositions.length;
-  dialog
-    .querySelector('button[value="cancel"]')
-    .addEventListener('click', () => dialog.close('cancel'));
-  for (const [index, composition] of source.compositions.entries()) {
-    const label = document.createElement('label'),
-      input = document.createElement('input'),
-      text = document.createElement('span');
-    input.type = 'checkbox';
-    input.value = composition.id;
-    input.checked = true;
-    text.textContent = `${index + 1}. ${composition.name} · ${composition.width} × ${composition.height}`;
-    label.append(input, text);
-    choices.append(label);
-  }
-  const selectedCompositions = () => {
-    const selectedIds = new Set(
-      [...choices.querySelectorAll('input:checked')].map((input) => input.value),
-    );
-    return source.compositions.filter((composition) => selectedIds.has(composition.id));
-  };
-  function updateImportStatus() {
-    const selected = selectedCompositions();
-    const linked = importsLiveKeyColors(
-      source,
-      selected.flatMap((composition) => composition.layers),
-    );
-    const validSelection = selected.length > 0 && selected.length <= remaining;
-    captureButton.hidden = !(linked && destinationHasKeyColors);
-    captureButton.disabled = !validSelection;
-    importButton.disabled = !validSelection || (linked && destinationHasKeyColors);
-    status.textContent =
-      remaining === 0
-        ? `This project has the maximum of ${MAX_COMPOSITIONS} Compositions.`
-        : !selected.length
-          ? 'Choose at least one Composition.'
-          : selected.length > remaining
-            ? `Choose at most ${remaining} ${remaining === 1 ? 'Composition' : 'Compositions'}.`
-            : linked && destinationHasKeyColors
-              ? 'This project already has Key colors. Capture imports the selected linked Key colors as local values; the source stays unchanged.'
-              : linked
-                ? 'Adds the full linked palette. Older Nect versions cannot open the result.'
-                : '';
-  }
-  choices.addEventListener('change', updateImportStatus);
-  captureButton.addEventListener('click', () => dialog.close('capture'));
-  for (const [selector, checked] of [
-    ['[data-composition-select-all]', true],
-    ['[data-composition-select-none]', false],
-  ])
-    dialog.querySelector(selector).addEventListener('click', () => {
-      for (const input of choices.querySelectorAll('input')) input.checked = checked;
-      updateImportStatus();
-    });
-  updateImportStatus();
-  dialog.addEventListener('close', () => {
-    const value = dialog.returnValue,
-      selected = selectedCompositions();
-    dialog.remove();
-    if (!['import', 'capture'].includes(value) || !selected.length) return;
-    try {
-      assertImportCurrent();
-      if (
-        value === 'capture' &&
-        !importsLiveKeyColors(
-          source,
-          selected.flatMap((composition) => composition.layers),
-        )
-      )
-        throw Error('No linked colors to capture');
-      saveCompositionViewState();
-      const imported = session.dispatch({
-        ...session.state,
-        type: 'import-project-compositions',
-        payload: {
-          sourceProject: source,
-          compositionIds: selected.map((composition) => composition.id),
-          ...(value === 'capture' ? { captureLiveColors: true } : {}),
-        },
-      });
-      resetTransient();
-      for (const compositionId of imported.importedCompositionIds)
-        compositionViewStates.forget(compositionId);
-      pruneCompositionViews(session.projectSnapshot().compositions);
-      const graphScroll = restoreCompositionViewState();
-      render(false, null, graphScroll);
-      updateDocumentStatus();
-      notify(selected.length === 1 ? 'Composition imported' : 'Compositions imported');
-    } catch (error) {
-      notify('Composition import rejected; current document preserved: ' + error.message, true);
-    }
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-  choices.querySelector('input')?.focus();
-}
 function openAssetLibrary(focus = true) {
   mountAssetLibrary({
     focus,
@@ -7993,65 +7645,7 @@ function updateRecoveryStatus() {
   retry.title = target?.error || '';
 }
 async function showRecoveryCopies(startup = false) {
-  const before = readDocument(),
-    generation = documents.generation;
-  const copies = await listRecovery();
-  if (!copies.length) {
-    if (!startup) notify('No recovery copies');
-    return;
-  }
-  if (
-    generation !== documents.generation ||
-    before !== readDocument() ||
-    documents.hasPendingEdits()
-  )
-    return;
-  const dialog = document.createElement('dialog');
-  dialog.dataset.recoveryDialog = '';
-  dialog.innerHTML = `<form method="dialog"><h3>Recover editing</h3><select aria-label="Recovery copy">${copies.map((item, i) => `<option value="${i}">${esc(item.name)} · ${esc(new Date(item.savedAt).toLocaleString())}${item.previous ? ' · Previous copy' : ''}</option>`).join('')}</select><p>Recovery opens as an unsaved document.</p><button value="restore">Restore copy</button> <button value="later">Later</button></form>`;
-  document.body.append(dialog);
-  const chosen = await new Promise((resolve) => {
-    dialog.addEventListener(
-      'close',
-      () => {
-        resolve(
-          dialog.returnValue === 'restore'
-            ? copies[Number(dialog.querySelector('select').value)]
-            : null,
-        );
-        dialog.remove();
-      },
-      { once: true },
-    );
-    dialog.showModal();
-  });
-  if (!chosen) return;
-  if (
-    generation !== documents.generation ||
-    before !== readDocument() ||
-    documents.hasPendingEdits()
-  )
-    throw Error('Document changed; choose the recovery copy again');
-  if (!startup && !(await confirmReplace('restoring a recovery copy'))) return;
-  const contents = await readRecovery(chosen.id),
-    next = deserializeProject(contents);
-  await preflightImages(next);
-  if (
-    generation !== documents.generation ||
-    before !== readDocument() ||
-    documents.hasPendingEdits()
-  )
-    throw Error('Document changed; current document preserved');
-  await prepareOpenDocument(next);
-  render(true);
-  const protectedCopy = await recovery.preserve(chosen.id);
-  notify(
-    protectedCopy
-      ? 'Recovery restored · Save As to keep a project file'
-      : 'Recovery restored; recovery write failed',
-    !protectedCopy,
-  );
-  return true;
+  return projectFlows.showRecoveryCopies(startup);
 }
 function replaceDocument(
   next,
@@ -8122,263 +7716,6 @@ function compositionViewDefaults(doc) {
     viewerState: createViewerState(),
   };
 }
-function saveCompositionViewState() {
-  const graph = app.querySelector('.graph-scroll');
-  const state = {
-    activeLayer,
-    selected,
-    selection: [...selection],
-    artworkTarget,
-    artworkSelection: [...artworkSelection],
-    pointSelection: { nodeId: pointSelection.nodeId, ids: [...pointSelection.ids] },
-    pointFocus: pointFocus ? { ...pointFocus } : null,
-    selectedGuide,
-    zoom,
-    canvasFit,
-    pan: [...pan],
-    graphZoom,
-    graphFitInset,
-    graphScroll: graph ? [graph.scrollLeft, graph.scrollTop] : [0, 0],
-    tool,
-    viewerState,
-  };
-  compositionViewStates.save(session.activeCompositionId, state);
-  return state;
-}
-function restoreCompositionViewState() {
-  const state = compositionViewStates.restore(
-    session.activeCompositionId,
-    history.doc,
-    compositionViewDefaults(history.doc),
-  );
-  activeLayer = state.activeLayer;
-  selected = state.selected;
-  selection = new Set(state.selection);
-  artworkTarget = state.artworkTarget;
-  artworkSelection = new Set(state.artworkSelection);
-  if (artworkTarget && artworkSelection.has(artworkTarget)) activeLayer = artworkTarget;
-  pointSelection = {
-    nodeId: state.pointSelection.nodeId,
-    ids: new Set(state.pointSelection.ids),
-  };
-  pointFocus = state.pointFocus ? { ...state.pointFocus } : null;
-  selectedGuide = state.selectedGuide;
-  zoom = state.zoom;
-  canvasFit = state.canvasFit;
-  pan = [...state.pan];
-  graphZoom = state.graphZoom;
-  graphFitInset = state.graphFitInset ?? 0;
-  tool = state.tool;
-  viewerState = state.viewerState;
-  return state.graphScroll;
-}
-function finishCompositionSwitch(project) {
-  pruneCompositionViews(project.compositions);
-  const graphScroll = restoreCompositionViewState();
-  render(false, null, graphScroll);
-  updateDocumentStatus();
-  return true;
-}
-function beforeCompositionSwitch() {
-  saveCompositionViewState();
-  resetTransient();
-}
-let compositionInteractionEpoch = 0;
-for (const type of ['pointerdown', 'click', 'keydown', 'input', 'focusin'])
-  document.addEventListener(type, () => compositionInteractionEpoch++, true);
-
-function compositionSwitchBusy(allowedDialog = null, allowedAction = null) {
-  return !!(
-    compositionActionBusy(allowedDialog, allowedAction, true) ||
-    colorUseNavigationBusy(allowedDialog, allowedAction, true) ||
-    editorPicker ||
-    fontRequest ||
-    documents.saving ||
-    documents.transitioning
-  );
-}
-function switchActiveComposition(
-  compositionId,
-  { allowedDialog = null, isCurrent = () => true } = {},
-) {
-  if (compositionSwitchBusy(allowedDialog))
-    throw Error('Finish or cancel the current edit before changing compositions');
-  if (compositionId === session.activeCompositionId) return false;
-  const project = session.projectSnapshot();
-  if (!project.compositions.some((composition) => composition.id === compositionId))
-    throw Error('Unknown active Composition ID');
-  let switched;
-  try {
-    switched = session.switchComposition(compositionId, { beforeCommit: beforeCompositionSwitch });
-  } catch (error) {
-    if (error.code !== 'PREPARATION_REQUIRED') throw error;
-    return prepareCompositionSwitch(compositionId, project, { allowedDialog, isCurrent });
-  }
-  return switched ? finishCompositionSwitch(project) : false;
-}
-async function prepareCompositionSwitch(compositionId, project, { allowedDialog, isCurrent }) {
-  const owner = session,
-    bridge = variableBridge || createVariableDocumentPreparer(),
-    action = {
-      owner,
-      bridge,
-      switching: true,
-      ownedBridge: !variableBridge,
-      revision: owner.state.expectedRevision,
-      projectRevision: owner.projectRevision,
-      sourceId: owner.activeCompositionId,
-      generation: documents.generation,
-      operation: documents.operation,
-      interactionEpoch: compositionInteractionEpoch,
-      controller: createVariablePreparationController(),
-    };
-  variableAction = action;
-  notify('Preparing variable text… Escape cancels');
-  try {
-    const token = await owner.prepareCompositionSwitch(compositionId, bridge, {
-      signal: action.controller.signal,
-    });
-    if (variableAction !== action) return false;
-    if (
-      session !== owner ||
-      owner.state.expectedRevision !== action.revision ||
-      owner.projectRevision !== action.projectRevision ||
-      owner.activeCompositionId !== action.sourceId ||
-      documents.generation !== action.generation ||
-      documents.operation !== action.operation ||
-      compositionInteractionEpoch !== action.interactionEpoch ||
-      !isCurrent() ||
-      compositionSwitchBusy(allowedDialog, action)
-    )
-      throw Error('Document changed while preparing; select the Composition again');
-    owner.commitPreparedCompositionSwitch(token, { beforeCommit: beforeCompositionSwitch });
-    variableBridge = bridge;
-    variableAction = null;
-    notify('');
-    return finishCompositionSwitch(project);
-  } catch (error) {
-    if (variableAction !== action) return false;
-    cancelVariableAction();
-    throw Error(variableError(error));
-  }
-}
-function renderCompositionTablist() {
-  const compositions = session.projectSnapshot().compositions,
-    activeId = session.activeCompositionId,
-    select = app.querySelector('[data-active-composition]')?.closest('label'),
-    workspace = app.querySelector('.workspace');
-  if (tabRenderSession !== session || tabRenderCompositionId !== activeId) {
-    focusedCompositionTabId = activeId;
-    tabRenderSession = session;
-    tabRenderCompositionId = activeId;
-  }
-  if (compositions.length < 2) return;
-  focusedCompositionTabId ??= activeId;
-  if (!compositions.some((composition) => composition.id === focusedCompositionTabId))
-    focusedCompositionTabId = activeId;
-  const tablist = document.createElement('div');
-  tablist.className = 'composition-tabs';
-  tablist.setAttribute('role', 'tablist');
-  tablist.setAttribute('aria-label', 'Compositions');
-  tablist.setAttribute('aria-orientation', 'horizontal');
-  for (const composition of compositions) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = 'composition-tab';
-    tab.id = `composition-tab-${composition.id}`;
-    tab.dataset.activeComposition = composition.id;
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-controls', 'composition-panel');
-    tab.setAttribute('aria-selected', String(composition.id === activeId));
-    tab.tabIndex = composition.id === focusedCompositionTabId ? 0 : -1;
-    tab.title = composition.name;
-    tab.setAttribute('aria-keyshortcuts', 'F2');
-    tab.textContent = composition.name;
-    tablist.append(tab);
-  }
-  select?.replaceWith(tablist);
-  if (workspace) {
-    workspace.id = 'composition-panel';
-    workspace.setAttribute('role', 'tabpanel');
-    workspace.setAttribute('aria-labelledby', `composition-tab-${activeId}`);
-  }
-}
-function focusCompositionTab(compositionId) {
-  const tabs = [...app.querySelectorAll('[role="tab"][data-active-composition]')],
-    tab = tabs.find((item) => item.dataset.activeComposition === compositionId);
-  if (!tab) return;
-  focusedCompositionTabId = compositionId;
-  for (const item of tabs) item.tabIndex = item === tab ? 0 : -1;
-  tab.focus();
-}
-async function activateCompositionTab(compositionId) {
-  const initialFocus = document.activeElement,
-    initialInteractionEpoch = compositionInteractionEpoch;
-  const focusWasTab = initialFocus?.matches?.('[role="tab"][data-active-composition]');
-  try {
-    if (!(await switchActiveComposition(compositionId))) return;
-    if (
-      focusWasTab &&
-      compositionInteractionEpoch === initialInteractionEpoch &&
-      (document.activeElement === initialFocus || document.activeElement === document.body)
-    )
-      focusCompositionTab(session.activeCompositionId);
-  } catch (error) {
-    notify(error.message, true);
-  }
-}
-for (const type of ['pointerdown', 'click'])
-  app.addEventListener(
-    type,
-    (event) => {
-      if (!event.target.closest?.('[role="tab"][data-active-composition]')) return;
-      if (!compositionSwitchBusy()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      notify('Finish or cancel the current edit before changing compositions', true);
-    },
-    true,
-  );
-app.addEventListener('keydown', (event) => {
-  const tab = event.target.closest?.('[role="tab"][data-active-composition]');
-  if (!tab || event.altKey || event.ctrlKey || event.metaKey) return;
-  const tabs = [...app.querySelectorAll('[role="tab"][data-active-composition]')],
-    index = tabs.indexOf(tab);
-  if (index < 0) return;
-  let target = null;
-  switch (event.key) {
-    case 'ArrowRight':
-      target = tabs[(index + 1) % tabs.length];
-      break;
-    case 'ArrowLeft':
-      target = tabs[(index + tabs.length - 1) % tabs.length];
-      break;
-    case 'Home':
-      target = tabs[0];
-      break;
-    case 'End':
-      target = tabs.at(-1);
-      break;
-    case 'Enter':
-    case ' ':
-    case 'Space':
-      event.preventDefault();
-      activateCompositionTab(tab.dataset.activeComposition);
-      return;
-    case 'F2':
-      event.preventDefault();
-      try {
-        renameCompositionDialog(tab.dataset.activeComposition);
-      } catch (error) {
-        notify(error.message, true);
-      }
-      return;
-    default:
-      return;
-  }
-  event.preventDefault();
-  focusCompositionTab(target.dataset.activeComposition);
-});
 function addComposition() {
   if (variableAction) throw Error('Finish or cancel variable font preparation first');
   if (documents.hasDraft()) throw Error('Finish or cancel the active edit first');
@@ -8391,6 +7728,7 @@ function addComposition() {
   render(false, null, graphScroll);
   updateDocumentStatus();
 }
+compositionUi.installCompositionEvents();
 function compositionActionBusy(
   allowedDialog = null,
   allowedAction = null,
@@ -8603,410 +7941,6 @@ function moveSelectionForFolder(folderId, out = false, direction = null) {
   dialog.querySelector('[data-cancel]').focus();
 }
 
-// Preserve a focused draft while the Project menu is opened, then refuse this
-// specific action before pointer focus or the generic Pen auto-finish handler.
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!app.contains(event.target)) return;
-    if (
-      event.target.closest?.('[data-folder-add], [data-folder-out], [data-folder-order]') &&
-      compositionActionBusy()
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      notify('Finish or cancel the current edit before moving Layers', true);
-      return;
-    }
-    const action = event.target.closest?.(
-      '[data-action="rename-composition"], [data-action="delete-composition"]',
-    );
-    if (action && compositionActionBusy()) {
-      event.preventDefault();
-      event.stopPropagation();
-      notify('Finish or cancel the current edit before changing compositions', true);
-      return;
-    }
-    const summary = event.target.closest?.('summary');
-    if (
-      summary?.parentElement?.querySelector('[data-action="rename-composition"]') &&
-      (editingControl(document.activeElement) || sharedColors.editing) &&
-      compositionActionBusy()
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  },
-  true,
-);
-app.addEventListener(
-  'click',
-  (event) => {
-    if (
-      !event.target.closest?.(
-        '[data-action="rename-composition"], [data-action="delete-composition"]',
-      ) ||
-      !compositionActionBusy()
-    )
-      return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    notify('Finish or cancel the current edit before changing compositions', true);
-  },
-  true,
-);
-
-function renameCompositionDialog(compositionId = session.activeCompositionId) {
-  if (compositionActionBusy()) throw Error('Finish or cancel the current edit before renaming');
-  const owner = session,
-    envelope = session.state,
-    projectRevision = session.projectRevision,
-    generation = documents.generation,
-    target = session.projectSnapshot().compositions.find((item) => item.id === compositionId);
-  if (!target) throw Error('Composition is unavailable');
-  const dialog = document.createElement('dialog');
-  dialog.className = 'composition-rename-dialog';
-  dialog.setAttribute('aria-labelledby', 'composition-rename-heading');
-  dialog.innerHTML =
-    '<form><h3 id="composition-rename-heading">Rename composition</h3><label>Name<input data-composition-name maxlength="100000" spellcheck="false"></label><output role="alert"></output><footer><button type="button" data-cancel>Cancel</button><button type="submit">Rename</button></footer></form>';
-  const input = dialog.querySelector('input'),
-    status = dialog.querySelector('output');
-  input.value = target.name;
-  const initialInputValue = input.value;
-  let composingName = false,
-    committed = false,
-    settled = false;
-  const resetComposingName = () => {
-    composingName = false;
-  };
-  const onWindowBlur = () => resetComposingName();
-  dialog.addEventListener('compositionstart', () => {
-    composingName = true;
-  });
-  dialog.addEventListener('compositionend', () => {
-    composingName = false;
-  });
-  dialog.addEventListener('focusout', resetComposingName);
-  window.addEventListener('blur', onWindowBlur);
-  dialog.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    if (!composingName) closeDialog();
-  });
-  dialog.addEventListener('keydown', (event) => {
-    if (
-      (composingName || event.isComposing || event.keyCode === 229) &&
-      ['Enter', 'Escape'].includes(event.key)
-    )
-      event.preventDefault();
-  });
-  input.addEventListener('input', () => {
-    status.textContent = '';
-  });
-  dialog.querySelector('[data-cancel]').addEventListener('click', () => {
-    if (!composingName) closeDialog();
-  });
-  dialog.querySelector('form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (composingName || event.isComposing) return;
-    const name = input.value;
-    if (name !== initialInputValue && !name.trim()) {
-      status.textContent = 'Name cannot be empty.';
-      input.focus();
-      return;
-    }
-    try {
-      if (
-        session !== owner ||
-        documents.generation !== generation ||
-        session.projectRevision !== projectRevision ||
-        session.state.sessionId !== envelope.sessionId ||
-        session.state.expectedRevision !== envelope.expectedRevision ||
-        compositionActionBusy(dialog)
-      )
-        throw Error('Project changed. Close and reopen rename.');
-      // Text inputs can sanitize an existing CR/LF name for display. Treat the
-      // unchanged displayed value as a no-op without rewriting the saved name.
-      if (name === initialInputValue) {
-        closeDialog();
-        return;
-      }
-      const priorUI = selectionSnapshot(true);
-      const result = session.dispatch({
-        ...envelope,
-        type: 'rename-composition',
-        payload: {
-          compositionId,
-          name,
-          expectedName: target.name,
-          expectedProjectRevision: projectRevision,
-        },
-      });
-      committed = result.changed;
-      if (committed) {
-        selectionHistory.set(history.past.at(-1), priorUI);
-        selectionHistory.set(history.doc, selectionSnapshot(true));
-      }
-      closeDialog();
-    } catch (error) {
-      status.textContent = error.message;
-    }
-  });
-  function finishDialog() {
-    if (settled) return;
-    settled = true;
-    resetComposingName();
-    window.removeEventListener('blur', onWindowBlur);
-    dialog.remove();
-    if (committed) {
-      render();
-      updateDocumentStatus();
-      notify('Composition renamed');
-    }
-    if (
-      session !== owner ||
-      documents.generation !== generation ||
-      (!committed &&
-        (session.projectRevision !== projectRevision ||
-          session.state.sessionId !== envelope.sessionId ||
-          session.state.expectedRevision !== envelope.expectedRevision))
-    )
-      return;
-    const tab = [...app.querySelectorAll('[role="tab"][data-active-composition]')].find(
-      (item) => item.dataset.activeComposition === compositionId,
-    );
-    if (tab) focusCompositionTab(compositionId);
-    else app.querySelector('header .command-menu > summary')?.focus({ preventScroll: true });
-  }
-  function closeDialog() {
-    dialog.close();
-    // Native close events are queued. Finish now so a later close task cannot
-    // rerender or restore focus over the user's next keyboard/pointer action.
-    finishDialog();
-  }
-  dialog.addEventListener('close', finishDialog);
-  document.body.append(dialog);
-  dialog.showModal();
-  input.focus();
-  input.select();
-}
-function compositionHasExternalReferences(project, compositionId) {
-  const other = {
-    ...project,
-    compositions: project.compositions.filter((item) => item.id !== compositionId),
-  };
-  const references = [
-    ...(project.schemaVersion >= COMPOSITION_PROPERTY_REFERENCE_SCHEMA_VERSION
-      ? compositionPropertyReferencesInProject(other)
-      : []),
-    ...(project.schemaVersion >= QUALIFIED_COLOR_REFERENCE_SCHEMA_VERSION
-      ? qualifiedColorReferencesInProject(other)
-      : []),
-    ...(project.schemaVersion >= COMPONENT_COMPOSITION_REFERENCE_SCHEMA_VERSION
-      ? componentCompositionReferencesInProject(other)
-      : []),
-  ];
-  return references.some((ref) => ref.compositionId === compositionId);
-}
-function captureCompositionDeletionAuthority() {
-  return {
-    owner: session,
-    generation: documents.generation,
-    activeId: session.activeCompositionId,
-    projectRevision: session.projectRevision,
-    envelope: session.state,
-  };
-}
-function assertCompositionDeletionAuthority(authority) {
-  const { owner, generation, activeId, projectRevision, envelope } = authority;
-  if (
-    session !== owner ||
-    documents.generation !== generation ||
-    owner.activeCompositionId !== activeId ||
-    owner.state.sessionId !== envelope.sessionId
-  )
-    throw Error('STALE_SESSION: document changed');
-  if (
-    owner.projectRevision !== projectRevision ||
-    owner.state.expectedRevision !== envelope.expectedRevision
-  )
-    throw Error('STALE_REVISION: document changed');
-}
-function dispatchCompositionDeletion(
-  command,
-  allowedDialog = null,
-  authority = captureCompositionDeletionAuthority(),
-) {
-  const { owner, generation, projectRevision } = authority;
-  const assertReady = () => {
-    assertCompositionDeletionAuthority(authority);
-    if (compositionActionBusy(allowedDialog))
-      throw Error('Finish or cancel the current edit before deleting a composition');
-    assertCompositionDeletionAuthority(authority);
-  };
-  assertReady();
-  const payload = command.payload;
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload))
-    throw Error('Invalid command payload');
-  const request = {
-    type: 'delete-composition',
-    sessionId: command.sessionId,
-    expectedRevision: command.expectedRevision,
-    payload: {
-      compositionId: payload?.compositionId,
-      expectedName: payload?.expectedName,
-      expectedProjectRevision: payload?.expectedProjectRevision,
-    },
-  };
-  assertReady();
-  const previousActive = owner.activeCompositionId,
-    before = history.entryToken,
-    currentView = saveCompositionViewState();
-  const result = owner.dispatch(request);
-  if (
-    session !== owner ||
-    documents.generation !== generation ||
-    owner.projectRevision !== projectRevision + (result.changed ? 1 : 0) ||
-    owner.state.sessionId !== result.sessionId
-  )
-    throw Error('STALE_SESSION: document changed');
-  let graphScroll = null;
-  if (result.changed) {
-    const id = result.deletedCompositionId;
-    const view = id === previousActive ? currentView : compositionViewStates.snapshot(id);
-    rememberDeletedComposition(before, history.entryToken, id, view);
-    if (owner.activeCompositionId !== previousActive) {
-      resetTransient();
-      pruneCompositionViews(owner.projectSnapshot().compositions);
-      graphScroll = restoreCompositionViewState();
-    } else pruneCompositionViews(owner.projectSnapshot().compositions);
-  }
-  return { result, graphScroll };
-}
-function dispatchDeletedCompositionHistory(command, type, authority, deleted) {
-  const { owner, generation, projectRevision, activeId } = authority;
-  assertCompositionDeletionAuthority(authority);
-  if (compositionActionBusy()) throw Error('Finish or cancel the current edit before Undo/Redo');
-  assertCompositionDeletionAuthority(authority);
-  const request = {
-    type,
-    sessionId: command.sessionId,
-    expectedRevision: command.expectedRevision,
-    payload: command.payload,
-  };
-  assertCompositionDeletionAuthority(authority);
-  if (compositionActionBusy()) throw Error('Finish or cancel the current edit before Undo/Redo');
-  assertCompositionDeletionAuthority(authority);
-  const entryToken = history.entryToken;
-  saveCompositionViewState();
-  const deletedView =
-    entryToken === deleted.before ? compositionViewStates.snapshot(deleted.compositionId) : null;
-  const result = owner.dispatch(request);
-  if (
-    session !== owner ||
-    documents.generation !== generation ||
-    owner.projectRevision !== projectRevision + (result.changed ? 1 : 0) ||
-    owner.state.sessionId !== result.sessionId
-  )
-    throw Error('STALE_SESSION: document changed');
-  let graphScroll = null;
-  if (result.changed) {
-    if (deletedView) deleted.view = deletedView;
-    const compositionChanged = owner.activeCompositionId !== activeId;
-    if (compositionChanged) resetTransient();
-    restoreDeletedCompositionView(deleted);
-    if (compositionChanged) graphScroll = restoreCompositionViewState();
-  }
-  return { result, graphScroll };
-}
-function deleteCompositionDialog() {
-  if (compositionActionBusy())
-    throw Error('Finish or cancel the current edit before deleting a composition');
-  const owner = session,
-    envelope = owner.state,
-    projectRevision = owner.projectRevision,
-    generation = documents.generation,
-    project = owner.projectSnapshot(),
-    compositionId = owner.activeCompositionId,
-    target = project.compositions.find((item) => item.id === compositionId);
-  if (!target) throw Error('Composition is unavailable');
-  if (project.compositions.length < 2) throw Error('Cannot delete the last Composition');
-  const dialog = document.createElement('dialog');
-  dialog.className = 'composition-delete-dialog';
-  dialog.setAttribute('aria-labelledby', 'composition-delete-heading');
-  dialog.innerHTML =
-    '<form><h3 id="composition-delete-heading">Delete composition?</h3><p data-composition-name></p><p data-composition-identity hidden></p><p data-composition-references hidden>References in other compositions may become unavailable.</p><output role="alert"></output><footer><button type="button" data-cancel>Cancel</button><button type="submit">Delete</button></footer></form>';
-  const name = dialog.querySelector('[data-composition-name]'),
-    identity = dialog.querySelector('[data-composition-identity]'),
-    status = dialog.querySelector('[role="alert"]');
-  name.textContent = target.name || '(unnamed)';
-  name.title = target.name;
-  identity.hidden = project.compositions.filter((item) => item.name === target.name).length < 2;
-  identity.textContent = `ID · ${target.id}`;
-  dialog.querySelector('[data-composition-references]').hidden = !compositionHasExternalReferences(
-    project,
-    compositionId,
-  );
-  let committed = false,
-    graphScroll = null;
-  dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
-  dialog.querySelector('form').addEventListener('submit', (event) => {
-    event.preventDefault();
-    if (event.isComposing || lifecycle.isTextComposing()) return;
-    try {
-      if (
-        session !== owner ||
-        documents.generation !== generation ||
-        owner.projectRevision !== projectRevision ||
-        owner.state.sessionId !== envelope.sessionId ||
-        owner.state.expectedRevision !== envelope.expectedRevision ||
-        compositionActionBusy(dialog)
-      )
-        throw Error('Project changed. Close and reopen delete.');
-      const outcome = dispatchCompositionDeletion(
-        {
-          ...envelope,
-          type: 'delete-composition',
-          payload: {
-            compositionId,
-            expectedName: target.name,
-            expectedProjectRevision: projectRevision,
-          },
-        },
-        dialog,
-      );
-      committed = outcome.result.changed;
-      graphScroll = outcome.graphScroll;
-      dialog.close();
-    } catch (error) {
-      status.textContent = error.message;
-    }
-  });
-  dialog.addEventListener('close', () => {
-    dialog.remove();
-    if (committed) {
-      render(false, null, graphScroll);
-      updateDocumentStatus();
-      notify('Composition deleted');
-    }
-    if (
-      session !== owner ||
-      documents.generation !== generation ||
-      (!committed &&
-        (owner.projectRevision !== projectRevision ||
-          owner.state.sessionId !== envelope.sessionId ||
-          owner.state.expectedRevision !== envelope.expectedRevision))
-    )
-      return;
-    const tab = [...app.querySelectorAll('[role="tab"][data-active-composition]')].find(
-      (item) => item.dataset.activeComposition === owner.activeCompositionId,
-    );
-    if (tab) focusCompositionTab(owner.activeCompositionId);
-    else app.querySelector('header .command-menu > summary')?.focus({ preventScroll: true });
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-  dialog.querySelector('[data-cancel]').focus();
-}
 function download(text, name, type) {
   const a = document.createElement('a'),
     url = URL.createObjectURL(new Blob([text], { type }));
@@ -9519,13 +8453,7 @@ app.addEventListener('click', async (e) => {
         }
         case 'save':
         case 'save-as': {
-          try {
-            const pending = documents.save(d.action === 'save-as');
-            updateDocumentStatus();
-            if (await pending) notify(desktop ? 'Project saved' : 'Project download started');
-          } finally {
-            updateDocumentStatus();
-          }
+          await saveProjectFlow(d.action === 'save-as');
           break;
         }
         case 'save-svg-export-preset':
@@ -10750,20 +9678,7 @@ app.addEventListener('compositionstart', (event) => {
 app.addEventListener('compositionend', (event) => {
   if (event.target.dataset.osText) stageOsText(event.target, false);
 });
-app.addEventListener('keydown', (event) => {
-  const id = event.target.dataset.osText;
-  if (!id || event.isComposing || event.keyCode === 229 || osTextDrafts.get(id)?.composing) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    osTextDrafts.delete(id);
-    render();
-  } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    void commitOsText(id, event.target.value);
-  }
-});
+app.addEventListener('keydown', osTextKeydown);
 app.addEventListener(
   'cancel',
   (e) => {
@@ -11209,34 +10124,8 @@ function settleNativeTextMovement(el) {
     el.setSelectionRange(correction.start, correction.end, correction.selectionDirection);
   if (el.matches('.canvas-text-editor')) updateCanvas(true);
 }
-app.addEventListener('keydown', (e) => {
-  const el = e.target;
-  if (!el.matches('textarea[data-text],textarea[data-os-text]')) return;
-  settleNativeTextMovement(el);
-  if (
-    !graphemeEditingAvailable ||
-    e.defaultPrevented ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    lifecycle.isTextComposing() ||
-    textDrafts.get(el.dataset.text)?.composition ||
-    e.ctrlKey ||
-    e.metaKey ||
-    e.altKey ||
-    !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-  )
-    return;
-  const before = { ...nativeTextSelection(el), raw: el.value, extend: e.shiftKey };
-  nativeTextMovements.set(el, before);
-  // Run after each native default action, including held-key repeats.
-  setTimeout(() => {
-    if (nativeTextMovements.get(el) === before) settleNativeTextMovement(el);
-  }, 0);
-});
-app.addEventListener('keyup', (e) => {
-  if (e.target.matches('textarea[data-text],textarea[data-os-text]'))
-    settleNativeTextMovement(e.target);
-});
+app.addEventListener('keydown', nativeTextKeydown);
+app.addEventListener('keyup', nativeTextKeyup);
 app.addEventListener('input', (e) => {
   if (e.target.dataset.layoutField && drag?.behavior && drag.capture?.dataset.layoutField) {
     const raw = e.target.value;
@@ -12792,32 +11681,7 @@ function zoomGraph(next, clientX, clientY) {
   updateNavigation();
   drawWires();
 }
-app.addEventListener('keydown', (event) => {
-  if (!event.target.closest('.graph-overview-map') || event.isComposing || anyComposing()) return;
-  if (event.key === 'Escape' && !drag) {
-    event.preventDefault();
-    event.stopPropagation();
-    graphOverviewOpen = false;
-    updateGraphOverview();
-    document.querySelector('[data-action="graph-overview"]').focus({ preventScroll: true });
-  }
-  const axis = { ArrowLeft: [-80, 0], ArrowRight: [80, 0], ArrowUp: [0, -80], ArrowDown: [0, 80] }[
-    event.key
-  ];
-  if (!axis) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (navigationBusy() || penDraft || nameEdit) return;
-  const viewport = document.querySelector('.graph-scroll');
-  const scroll = [
-    Math.max(0, viewport.scrollLeft + axis[0]),
-    Math.max(0, viewport.scrollTop + axis[1]),
-  ];
-  updateGraphBounds(scroll);
-  viewport.scrollLeft = scroll[0];
-  viewport.scrollTop = scroll[1];
-  updateGraphOverview(false);
-});
+app.addEventListener('keydown', graphOverviewKeydown);
 function fitGraph(selectedOnly = false) {
   const viewport = document.querySelector('.graph-scroll');
   const cards = [...document.querySelectorAll('.graph .node')].filter(
@@ -15317,32 +14181,8 @@ document.addEventListener('visibilitychange', () => {
     clearMeasurePointerState();
   }
 });
-document.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.key === 'Alt') {
-      if (!event.repeat) {
-        altMeasureHeld = true;
-        measureEscapeSuppressed = false;
-      }
-      if (!drag && !wiring && altMeasureHeld) syncMeasureHover();
-      return;
-    }
-    if (event.key === 'Escape') {
-      if (altMeasureHeld) measureEscapeSuppressed = true;
-      clearMeasureHover();
-      clearMeasureDrag();
-    }
-  },
-  true,
-);
-document.addEventListener('keyup', (event) => {
-  if (event.key === 'Alt') {
-    altMeasureHeld = false;
-    measureEscapeSuppressed = false;
-    clearMeasureHover();
-  }
-});
+document.addEventListener('keydown', measurePointerKeydown, true);
+document.addEventListener('keyup', measurePointerKeyup);
 
 function duplicateGraphNodes(nodeId) {
   if (deletionBusy() || variableAction) return;
@@ -15442,25 +14282,7 @@ for (const type of ['compositionstart', 'compositionend'])
     if (event.target.matches?.('[data-node-group-name]'))
       nodeGroupView.composing = type === 'compositionstart';
   });
-document.addEventListener(
-  'keydown',
-  (event) => {
-    if (
-      !event.target.matches?.('[data-node-group-name]') ||
-      event.isComposing ||
-      nodeGroupView.composing
-    )
-      return;
-    if (!['Enter', 'Escape'].includes(event.key)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (event.repeat) return;
-    const action = event.key === 'Escape' ? 'cancel' : nodeGroupView.groupId ? 'rename' : 'create';
-    const button = document.querySelector(`[data-node-group-action="${action}"]`);
-    if (button && !button.disabled) nodeGroupAction(button);
-  },
-  true,
-);
+document.addEventListener('keydown', nodeGroupKeydown, true);
 document.addEventListener('change', (event) => {
   if (event.target.id !== 'node-preset') return;
   selectedNodePreset = event.target.value || null;
@@ -15823,37 +14645,7 @@ document.addEventListener(
   },
   true,
 );
-document.addEventListener(
-  'keydown',
-  (event) => {
-    if (!nodeContextMenu) return;
-    if (event.key === 'Escape' || event.key === 'Tab') {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      closeNodeContextMenu(true);
-      return;
-    }
-    if (!nodeContextMenu.contains(event.target)) return;
-    // A menu owns its keyboard input; do not trigger graph/global shortcuts.
-    event.stopImmediatePropagation();
-    const buttons = [...nodeContextMenu.querySelectorAll('button:not(:disabled)')];
-    const index = buttons.indexOf(document.activeElement);
-    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault();
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? buttons.length - 1
-            : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
-      buttons[next]?.focus();
-    } else if (['Enter', ' '].includes(event.key)) {
-      event.preventDefault();
-      if (!event.repeat) buttons[index]?.click();
-    }
-  },
-  true,
-);
+document.addEventListener('keydown', nodeContextMenuKeydown, true);
 window.addEventListener('resize', () => closeNodeContextMenu());
 document.addEventListener(
   'scroll',
@@ -15896,32 +14688,7 @@ app.addEventListener('contextmenu', (e) => {
 });
 // Do not rely on a WebView synthesizing a contextmenu event for these keys.
 // Keep this route graph-only; editable fields retain their native text menus.
-app.addEventListener('keydown', (event) => {
-  if (
-    nodeContextMenu ||
-    document.querySelector('dialog[open], .command-menu[open]') ||
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.altKey ||
-    editingControl(event.target) ||
-    !(event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))
-  )
-    return;
-  const target = event.target.closest?.('.graph-scroll,.graph-pan-joystick');
-  if (!target) return;
-  event.preventDefault();
-  event.stopPropagation();
-  if (event.repeat) return;
-  // Entering the menu ends this view control's hold before the shared busy
-  // guard runs. Never relax guards for authoring gestures or editable drafts.
-  graphPanJoystick?.stop();
-  const card = event.target.closest('.graph .node'),
-    rect = (card || target).getBoundingClientRect();
-  if (card) openNodeContextMenu(card.dataset.id, rect.left + 8, rect.top + 8);
-  else openGraphBackgroundMenu(rect.left + 8, rect.top + 8);
-});
+app.addEventListener('keydown', contextMenuKeyKeydown);
 app.addEventListener(
   'toggle',
   () =>
@@ -15932,716 +14699,15 @@ app.addEventListener(
   true,
 );
 // Own selection and clipboard shortcuts only inside the graph.
-document.addEventListener('keydown', (event) => {
-  const key = event.key.toLowerCase();
-  if (
-    event.defaultPrevented ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.shiftKey ||
-    event.altKey ||
-    !['a', 'c', 'v'].includes(key) ||
-    navigationExcluded(event.target) ||
-    !event.target.closest?.('.graph-scroll,.graph-toolbar,.graph-pan-joystick') ||
-    event.isComposing ||
-    event.keyCode === 229 ||
-    anyComposing()
-  )
-    return;
-  // Keep ordinary text Copy, including a native selected text range.
-  if (key === 'c' && window.getSelection()?.toString()) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if (event.repeat) return;
-  if (key === 'a') {
-    if (deletionBusy() || variableAction) return;
-    selection = new Set(current().nodes.map((n) => n.id));
-    if (!selection.has(selected)) selected = current().nodes[0]?.id || null;
-    artworkTarget = null;
-    artworkSelection = new Set();
-    characterEdit = null;
-    selectedGuide = null;
-    pointSelection = { nodeId: null, ids: new Set() };
-    window.getSelection()?.removeAllRanges();
-    render();
-    document.querySelector('.graph-scroll')?.focus({ preventScroll: true });
-  } else if (key === 'c') copyGraphNodes();
-  else pasteGraphNodes();
-});
-document.addEventListener('keydown', (event) => {
-  if (
-    event.defaultPrevented ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.shiftKey ||
-    event.altKey ||
-    event.key.toLowerCase() !== 'd' ||
-    navigationExcluded(event.target) ||
-    !event.target.closest?.('.graph-scroll,.graph-toolbar,.graph-pan-joystick')
-  )
-    return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  if (
-    event.repeat ||
-    event.isComposing ||
-    event.keyCode === 229 ||
-    deletionBusy() ||
-    variableAction
-  )
-    return;
-  if (selected && selection.has(selected)) duplicateGraphNodes(selected);
-});
-document.addEventListener('keydown', (e) => {
-  if (navigationExcluded(e.target) || e.isComposing || e.keyCode === 229 || anyComposing()) return;
-  const viewport = e.target.closest(
-    '.canvas-stage,.canvas-toolbar,.graph-scroll,.graph-toolbar,.graph-pan-joystick',
-  );
-  if (!viewport) return;
-  const graph = viewport.matches('.graph-scroll,.graph-toolbar,.graph-pan-joystick');
-  const modifier = e.ctrlKey || e.metaKey;
-  const fit = !modifier && e.shiftKey && (e.code === 'Digit1' || e.key === '1' || e.key === '!');
-  const fitSelection =
-    graph && !modifier && e.shiftKey && (e.code === 'Digit2' || e.key === '2' || e.key === '@');
-  const actual = modifier && !e.shiftKey && e.key === '1';
-  const zoomStep = !modifier && !e.altKey && ['+', '=', '-', '_'].includes(e.key);
-  if (!fit && !fitSelection && !actual && !zoomStep) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  if (navigationBusy()) return;
-  if (fit) graph ? fitGraph() : fitArtboard();
-  else if (fitSelection) fitGraph(true);
-  else if (graph) zoomGraph(actual ? 1 : graphZoom * (['+', '='].includes(e.key) ? 1.2 : 1 / 1.2));
-  else zoomCanvas(actual ? 1 : zoom * (['+', '='].includes(e.key) ? 1.2 : 1 / 1.2));
-});
-for (const type of ['keydown', 'keyup'])
-  document.addEventListener(type, (e) => {
-    if (drag?.type !== 'node' || !['Control', 'Meta'].includes(e.key)) return;
-    drag.snapBypass = e.ctrlKey || e.metaKey;
-    if (drag.started) moveGraphNodes();
-  });
-for (const type of ['keydown', 'keyup'])
-  document.addEventListener(type, (e) => {
-    if (drag?.type !== 'gradient-handle' || !['Shift', 'Alt'].includes(e.key)) return;
-    if (drag.lastPointer) {
-      drag.lastPointer.shiftKey = e.shiftKey;
-      drag.lastPointer.altKey = e.altKey;
-      movePointer({ ...drag.lastPointer, shiftKey: e.shiftKey, altKey: e.altKey });
-    }
-  });
-document.addEventListener('keydown', (e) => {
-  if (drag?.behavior && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (drag?.behavior && drag.started) {
-    e.preventDefault();
-    return;
-  }
-  if (drag?.type === 'guide' && e.key === 'Escape' && editingControl(e.target)) {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (e.target.matches?.('[data-point-spacing]') && !e.isComposing && e.keyCode !== 229) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      cancelPointSpacing();
-    }
-    if (e.key === 'Enter') e.preventDefault();
-    return;
-  }
-  if (e.target.matches?.('[data-point-delta-axis]') && !e.isComposing && e.keyCode !== 229) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      cancelPointDelta();
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      stagePointDelta(e.target);
-      applyPointDelta(e.target.dataset.node);
-      return;
-    }
-  }
-  const numericExpressionInput =
-    !(drag?.type === 'numeric' && drag.started) &&
-    !e.target.closest?.('.new-project-dialog') &&
-    !e.target.matches?.('[data-point-delta-axis]') &&
-    !e.target.matches?.('[data-point-spacing]') &&
-    e.target.matches?.('input[type="number"], input[data-numeric-expression]');
-  if (
-    numericExpressionInput &&
-    !e.isComposing &&
-    e.key.length === 1 &&
-    /[+\-*\/%().]/.test(e.key) &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !e.altKey
-  ) {
-    // Native number controls reject operators before the draft can reach the
-    // shared change/command path. Keep the control's number semantics until a
-    // draft actually needs expression syntax.
-    e.preventDefault();
-    const value = e.target.value;
-    e.target.dataset.numericExpression = 'true';
-    numericInputDrafts.add(e.target);
-    e.target.type = 'text';
-    e.target.inputMode = 'decimal';
-    e.target.value = `${value}${e.key}`;
-    e.target.setSelectionRange(e.target.value.length, e.target.value.length);
-  }
-  if (numericExpressionInput && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-    e.preventDefault();
-    numericRegistry.escapeRestore(e.target);
-    return;
-  }
-  if (numericExpressionInput && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-    const input = e.target;
-    const source = input.value.trim();
-    if (source && /[+\-*\/%()]/.test(source)) {
-      e.preventDefault();
-      try {
-        input.value = String(expression(source, undefined, false, Number(input.defaultValue)));
-        input.type = 'number';
-        delete input.dataset.numericExpression;
-        input.dispatchEvent(new window.Event('change', { bubbles: true }));
-      } catch (error) {
-        input.value = input.defaultValue;
-        input.type = 'number';
-        delete input.dataset.numericExpression;
-        numericInputDrafts.delete(input);
-        remapOutputEdited.delete(input);
-        if (needsRender) scheduleRender();
-        notify('Invalid calculation', true);
-      }
-      return;
-    }
-    // Every numeric control commits its draft through the shared registry on Enter.
-    e.preventDefault();
-    if (input.type !== 'number' || input.dataset.numericExpression !== undefined) {
-      const raw = input.value;
-      delete input.dataset.numericExpression;
-      input.type = 'number';
-      input.inputMode = '';
-      if (raw.trim() && Number.isFinite(Number(raw))) input.value = String(Number(raw));
-    }
-    numericRegistry.enterCommit(input, e);
-    return;
-  }
-  if (e.target.matches?.('[data-rename-name]')) {
-    if (e.isComposing || e.keyCode === 229 || nameEdit?.composing) return;
-    if (e.key === 'Enter' || e.key === 'Escape') {
-      e.preventDefault();
-      if (nameEdit) nameEdit.value = e.target.value;
-      finishNameEdit(e.key === 'Enter');
-    }
-    return;
-  }
-  if (e.key === 'F2' && artworkTarget && e.target.matches?.('.canvas-stage')) {
-    e.preventDefault();
-    if (artworkSelection.size > 1) notify('Select one artwork to rename.', true);
-    else beginNameEdit(artworkTarget);
-    return;
-  }
-  if (e.key === 'F2' && e.target.closest?.('[data-folder-name]')) {
-    e.preventDefault();
-    beginFolderNameEdit(e.target.closest('[data-folder-name]').dataset.folderName);
-    return;
-  }
-  if (e.key === 'F2' || (e.key === 'Enter' && e.target.matches?.('[data-rename-node]'))) {
-    const title = e.target.closest?.('[data-rename-node], [data-select-layer]');
-    if (title) {
-      e.preventDefault();
-      beginNameEdit(title.dataset.selectLayer || current().id, title.dataset.renameNode || null);
-      return;
-    }
-  }
-  if (directionDrag() && e.key === 'Shift') {
-    if (drag.lastPointer) movePointer({ ...drag.lastPointer, shiftKey: true, altKey: e.altKey });
-    return;
-  }
-  if (drag?.type === 'node' && e.key === 'Shift') {
-    drag.shiftKey = true;
-    moveGraphNodes();
-    return;
-  }
-  if (drag?.type === 'path-insert' && e.key === 'Escape') {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (drag?.type === 'text-wrap-resize' && e.key === 'Escape') {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (['numeric', 'repeater-angle'].includes(drag?.type) && e.key === 'Escape') {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if ((drag?.type === 'numeric' && drag.started) || drag?.type === 'repeater-angle') {
-    e.preventDefault();
-    return;
-  }
-  if (e.target.matches?.('[data-base], [data-color-base]') && !e.isComposing && e.keyCode !== 229) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.target.value = e.target.defaultValue;
-      e.target.blur();
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      e.target.dispatchEvent(new window.Event('change', { bubbles: true }));
-      return;
-    }
-  }
-  if (
-    [
-      'pan',
-      'graph-pan',
-      'graph-marquee',
-      'canvas-marquee',
-      'direct-marquee',
-      'graph-overview',
-    ].includes(drag?.type) &&
-    e.key === 'Escape'
-  ) {
-    // Navigation is view-only: stop at the current offset without undo or selection changes.
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (
-    [
-      'character',
-      'artwork',
-      'position-controller',
-      'shape',
-      'point',
-      'remap',
-      'transform',
-      'object-resize',
-      'gradient-handle',
-      'corner-handle',
-      'point-handles',
-      'path-unit',
-    ].includes(drag?.type) &&
-    e.key === 'Escape'
-  ) {
-    e.preventDefault();
-    cancelInteraction();
-    return;
-  }
-  if (
-    (artworkDrag() && e.key === 'Delete') ||
-    [
-      'transform',
-      'object-resize',
-      'gradient-handle',
-      'corner-handle',
-      'point-handles',
-      'path-unit',
-    ].includes(drag?.type)
-  ) {
-    // A pending direct manipulation owns its document snapshot. Do not let
-    // Delete interleave a second document action. Transform handles also block
-    // history/tool shortcuts; artwork tools keep their existing cancel-and-switch behavior.
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return;
-  }
-  if (e.key === 'Escape' && e.target.dataset?.arrangementGap) {
-    const n = current().nodes.find((n) => n.id === e.target.dataset.arrangementGap);
-    e.target.value = String(n?.characterArrangement?.gap ?? 10);
-    e.preventDefault();
-    return;
-  }
-  if (e.key === 'Escape' && e.target.dataset?.textWrapWidth) {
-    const n = current().nodes.find((n) => n.id === e.target.dataset.textWrapWidth);
-    e.target.value = String(wrapExtent(n.textWrap));
-    e.preventDefault();
-    return;
-  }
-  if (e.key === 'Escape' && e.target.dataset?.characterKerning !== undefined) {
-    const pair = pairContext();
-    e.target.value = pair?.manual ? String(pair.value) : '';
-    e.preventDefault();
-    return;
-  }
-  if (e.key === 'Escape' && e.target.dataset?.textLeadingValue) {
-    const n = current().nodes.find((n) => n.id === e.target.dataset.textLeadingValue);
-    e.target.value = String(n.leading.value);
-    e.preventDefault();
-    return;
-  }
-  if (
-    e.key === 'Escape' &&
-    e.target.matches?.('[data-character-transform], [data-character-axis], [data-character-style]')
-  ) {
-    const input = e.target,
-      context = characterContext();
-    if (context) {
-      const property = input.dataset.characterTransform || input.dataset.characterStyle,
-        axis = Number(input.dataset.characterAxis);
-      const values = (
-        input.dataset.characterStyle ? context.typographySelected : context.selected
-      ).map((g) => (property ? g[property] : g.offset[axis]));
-      input.value = values.some((v) => v !== values[0])
-        ? ''
-        : String(
-            (values[0] ?? (property === 'scale' ? 1 : 0)) *
-              (['width', 'height'].includes(input.dataset.characterStyle) ? 100 : 1),
-          );
-      if (input.dataset.characterStyle === 'font')
-        input.value = values.some((v) => v !== values[0]) ? '__mixed' : values[0];
-    }
-    e.preventDefault();
-    return;
-  }
-  if (
-    e.target.matches?.('textarea[data-text]') &&
-    !e.isComposing &&
-    !lifecycle.isTextComposing() &&
-    !textDrafts.get(e.target.dataset.text)?.composition
-  ) {
-    if (e.key === 'Escape') {
-      const draft = textDrafts.get(e.target.dataset.text);
-      if (draft)
-        session.dispatch({
-          ...session.state,
-          type: 'cancel-text-draft',
-          payload: { draftId: draft.state.draftId },
-        });
-      textDrafts.delete(e.target.dataset.text);
-      textPreview = null;
-      canvasTextEdit = null;
-      e.target.value = current().nodes.find((n) => n.id === e.target.dataset.text)?.text || '';
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      render();
-      if (/^Missing glyphs in selected font/.test(message)) notify('Ready');
-      return;
-    }
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('.canvas-stage').focus({ preventScroll: true });
-      return;
-    }
-  }
-  if (
-    editingControl(e.target) ||
-    e.target.closest('dialog') ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    lifecycle.isTextComposing()
-  )
-    return;
-  if (
-    penDraft &&
-    (e.key === 'Escape' ||
-      (e.key === 'Enter' && !e.target.closest('button,[role="button"],a,summary')))
-  ) {
-    e.preventDefault();
-    finishPenDraft();
-    return;
-  }
-  if (penDraft && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    if (e.shiftKey) {
-      notify('Finish or cancel the draft path before Redo');
-      return;
-    }
-    discardPenDraft();
-    notify('Draft path cancelled');
-    render();
-    document.querySelector('.canvas-stage').focus({ preventScroll: true });
-    return;
-  }
-  if (['Delete', 'Backspace'].includes(e.key) && e.target.matches?.('.canvas-stage') && e.repeat) {
-    e.preventDefault();
-    return;
-  }
-  if (
-    ['Delete', 'Backspace'].includes(e.key) &&
-    e.target.matches?.('.canvas-stage') &&
-    pointSelection.ids.size
-  ) {
-    // Point selection owns both delete keys, including rejected/generated
-    // targets. Never let these keys cascade into whole-node/artwork deletion.
-    e.preventDefault();
-    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || deletionBusy()) return;
-    const n = current().nodes.find((node) => node.id === pointSelection.nodeId);
-    if (!n || !['Curve', 'Multi Path'].includes(n.type)) {
-      notify('Select an editable source path to delete points', true);
-      return;
-    }
-    commandChange(
-      'delete-point',
-      { nodeId: n.id, pointIds: [...pointSelection.ids] },
-      'Selected points removed',
-    );
-    document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
-    return;
-  }
-  if (
-    tool === 'direct' &&
-    ['Delete', 'Backspace'].includes(e.key) &&
-    !e.target.closest('.graph-scroll')
-  ) {
-    e.preventDefault();
-    notify('Select points to delete');
-    return;
-  }
-  if (
-    e.target.matches?.('.canvas-stage') &&
-    pointSelection.ids.size &&
-    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-  ) {
-    e.preventDefault();
-    if (drag || penDraft || e.ctrlKey || e.metaKey || e.altKey || deletionBusy()) return;
-    const n = current().nodes.find((n) => n.id === pointSelection.nodeId),
-      context = directPointContext(n);
-    if (!n || (context && (!context.supported || context.locked))) {
-      notify(context?.reason || 'Select an editable source path', true);
-      return;
-    }
-    const step = e.shiftKey ? 10 : 1,
-      world = [
-        e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
-        e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0,
-      ];
-    try {
-      const delta = context?.matrix ? inverseAffineDelta(context.matrix, world) : world;
-      commandChange(
-        'translate-points',
-        { nodeId: n.id, pointIds: [...pointSelection.ids], delta },
-        'Selected points moved',
-      );
-      document.querySelector('.canvas-stage')?.focus({ preventScroll: true });
-    } catch (error) {
-      notify(error.message, true);
-    }
-    return;
-  }
-  if (
-    tool === 'direct' &&
-    e.target.matches?.('.canvas-stage') &&
-    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-  ) {
-    e.preventDefault();
-    return;
-  }
-  if (['Delete', 'Backspace'].includes(e.key) && deletionBusy()) {
-    e.preventDefault();
-    return;
-  }
-  if (
-    characterEdit &&
-    e.target.closest('.canvas-stage') &&
-    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-  ) {
-    e.preventDefault();
-    if (drag) return;
-    const context = characterContext();
-    if (!context?.occurrence || !context.selected.length) return;
-    try {
-      const step = e.shiftKey ? 10 : 1,
-        delta = inverseCharacterDelta(context.occurrence.matrix, [
-          e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
-          e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0,
-        ]);
-      commandChange(
-        'set-character-offsets',
-        {
-          nodeId: context.n.id,
-          changes: Object.fromEntries(
-            context.selected.map((g) => [g.id, g.offset.map((v, i) => v + delta[i])]),
-          ),
-        },
-        'Character positions updated',
-      );
-      document.querySelector('.canvas-stage').focus({ preventScroll: true });
-    } catch (err) {
-      notify(err.message, true);
-    }
-    return;
-  }
-  if (
-    e.target.matches?.('.canvas-stage') &&
-    ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !e.altKey &&
-    !characterEdit &&
-    !document.querySelector('dialog[open]') &&
-    !navigationBusy()
-  ) {
-    if (!artworkTarget) return;
-    e.preventDefault();
-    const resolved = artworkMove();
-    if (!resolved.supported) {
-      notify(resolved.reason, true);
-      return;
-    }
-    const step = e.shiftKey ? 10 : 1,
-      delta = [
-        e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
-        e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0,
-      ];
-    // No asynchronous work or document mutation intervenes before this write.
-    // The next preview/key/commit still resolves independently from live state.
-    const priorUI = selectionSnapshot();
-    const oldPast = history.past.at(-1);
-    commandChange(
-      'translate-artworks',
-      { layerIds: [...artworkSelection], delta },
-      'Artwork position updated',
-    );
-    if (history.past.at(-1) !== oldPast) {
-      selectionHistory.set(history.past.at(-1), priorUI);
-      selectionHistory.set(history.doc, selectionSnapshot());
-    }
-    document.querySelector('.canvas-stage').focus({ preventScroll: true });
-    return;
-  }
-  if (e.code === 'Space' && !e.target.closest('button,[role="button"]')) {
-    // A busy surface must not fall through to the browser's Space-to-scroll action.
-    if (e.target.closest('.canvas-stage,.graph-scroll')) e.preventDefault();
-    if (!navigationBusy()) lifecycle.setSpace(true);
-    updateNavigation();
-  }
-  if (e.key === 'Escape') {
-    // Let the drawer's bubble handler dismiss its own surface. Rendering here
-    // detaches focus and rebinds that handler before the event can reach it.
-    if (!drag && !wiring && e.target.closest('[data-drawer-side], .workspace-panel-bar')) return;
-    characterEdit = null;
-    // Node cancellation renders once below, after the common Escape cleanup.
-    cancelInteraction(drag?.type !== 'node');
-    layoutDraft = null;
-    layoutPreview = false;
-    lifecycle.endDrag('escape');
-    snapMatches = [];
-    selectedGuide = null;
-    lifecycle.endWiring('escape');
-    tool = 'select';
-    penId = null;
-    render();
-  }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-    e.preventDefault();
-    const graphScroll = stepHistory(e.shiftKey);
-    render(false, null, graphScroll);
-  }
-  if (e.key === 'Delete' && selectedGuide) {
-    const result = editGuides('delete-guide', { guideId: selectedGuide });
-    if (result) {
-      selectedGuide = null;
-      render();
-    }
-    return;
-  }
-  if (e.key === 'Delete' && artworkTarget) {
-    // Whole-artwork deletion is explicit, focused and independent of move support.
-    // Clearing selection after success prevents a held/repeated Delete cascading.
-    if (e.target.matches?.('.canvas-stage') && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
-      if (artworkSelection.size > 1)
-        notify('Select one artwork to delete, or use an explicit Delete layer row action.', true);
-      else if (!e.repeat) deleteArtwork(artworkTarget);
-    }
-    return;
-  }
-  if (['Delete', 'Backspace'].includes(e.key) && e.target.closest?.('.graph-scroll')) {
-    e.preventDefault();
-    if (e.repeat || current().locked || deletionBusy()) return;
-    const nodeIds = current()
-      .nodes.filter((n) => selection.has(n.id) && !['Output', 'Image Output'].includes(n.type))
-      .map((n) => n.id);
-    if (!nodeIds.length) {
-      notify('Select a node other than Output to delete');
-      return;
-    }
-    if (
-      nodeIds.length &&
-      commandChange('delete-nodes', { nodeIds }, 'Selected nodes deleted', true)
-    ) {
-      selection.clear();
-      selected = null;
-      pointSelection = { nodeId: null, ids: new Set() };
-      render();
-    }
-    return;
-  }
-  if (e.key === 'Delete' && !['Output', 'Image Output'].includes(selectedNode()?.type))
-    document.querySelector(`[data-delete="${selected}"]`)?.click();
-});
-document.addEventListener('keydown', (e) => {
-  if (
-    editingControl(e.target) ||
-    e.target.closest('dialog') ||
-    document.querySelector('dialog[open]') ||
-    e.isComposing ||
-    e.keyCode === 229 ||
-    lifecycle.isTextComposing() ||
-    e.repeat
-  )
-    return;
-  if (e.ctrlKey || e.metaKey) {
-    if (e.key.toLowerCase() === 'n' && !e.shiftKey && !e.altKey) {
-      if (document.querySelector('dialog[open]')) return;
-      e.preventDefault();
-      if (projectManagerActive) void runNewProjectFlow({ fromManager: true });
-      else document.querySelector('[data-action="new"]')?.click();
-      return;
-    }
-    if (projectManagerActive) return;
-    if (e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      document.querySelector(`[data-action="${e.shiftKey ? 'save-as' : 'save'}"]`)?.click();
-    }
-    if (e.key.toLowerCase() === 'o') {
-      e.preventDefault();
-      document.querySelector('[data-action="open"]')?.click();
-    }
-    if (!penDraft && !drag && !wiring) {
-      const shortcut = commandShortcutForEvent(e);
-      if (shortcut) {
-        e.preventDefault();
-        runShortcutCommand(shortcut);
-      }
-    }
-    return;
-  }
-  if (projectManagerActive) return;
-  if (e.altKey) return;
-  const toolKey = e.key.toLowerCase();
-  if (penDraft && ['i', 'm', 'l'].includes(toolKey)) return;
-  const target = toolShortcutTarget(toolKey);
-  if (target) document.querySelector(`[data-tool="${target}"]`)?.click();
-});
-app.addEventListener('keydown', (e) => {
-  if (e.target.matches('.splitter') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
-    e.preventDefault();
-    graphHeight = Math.max(18, Math.min(75, graphHeight + (e.key === 'ArrowUp' ? 5 : -5)));
-    document.querySelector('.graph-panel').style.height = graphHeight + '%';
-    fitCanvas();
-  }
-});
-document.addEventListener('keyup', (e) => {
-  if (directionDrag() && e.key === 'Shift') {
-    drag.axis = null;
-    drag.direction = null;
-    if (drag.lastPointer) movePointer({ ...drag.lastPointer, shiftKey: false, altKey: e.altKey });
-  }
-  if (drag?.type === 'node' && e.key === 'Shift') {
-    drag.shiftKey = false;
-    drag.direction = null;
-    moveGraphNodes();
-  }
-});
+document.addEventListener('keydown', graphClipboardKeydown);
+document.addEventListener('keydown', graphDuplicateKeydown);
+document.addEventListener('keydown', viewportZoomKeydown);
+for (const type of ['keydown', 'keyup']) document.addEventListener(type, nodeModifierKey);
+for (const type of ['keydown', 'keyup']) document.addEventListener(type, gradientModifierKey);
+document.addEventListener('keydown', globalKeydown);
+document.addEventListener('keydown', globalCommandKeydown);
+app.addEventListener('keydown', splitterKeydown);
+document.addEventListener('keyup', shiftKeyup);
 window.addEventListener('resize', fitCanvas);
 // Reconcile the initial fit after UI font metrics settle; manual navigation wins.
 void document.fonts?.ready?.then(() => {
@@ -16682,143 +14748,7 @@ function closeHasPendingEdits() {
       input.value !== input.defaultValue)
   );
 }
-let startupRecoveryPending = desktop;
-let startupRecoveryAcceptancePending = true;
-function startRecoveryWhenReady() {
-  if (!startupRecoveryPending || !closeGuardReady || closeFinalizing) return;
-  startupRecoveryPending = false;
-  showRecoveryCopies(true).catch((error) => {
-    recovery.report(recovery.current, { phase: 'failed', error: error.message || String(error) });
-  });
-}
-function startRecoveryAcceptanceWhenReady() {
-  if (
-    typeof __NECT_RECOVERY_ACCEPTANCE_BUILD__ === 'undefined' ||
-    !__NECT_RECOVERY_ACCEPTANCE_BUILD__ ||
-    !startupRecoveryAcceptancePending ||
-    closeInputBlocked() ||
-    !window.nect
-  )
-    return;
-  startupRecoveryAcceptancePending = false;
-  void import('./recovery-acceptance-test.js').then(({ runRecoveryAcceptance }) => {
-    if (closeInputBlocked()) {
-      startupRecoveryAcceptancePending = true;
-      return;
-    }
-    return runRecoveryAcceptance(recovery, window.nect);
-  });
-}
-async function finishProtectedClose(finishClose) {
-  const startup = !closeGuardReady,
-    wasInert = document.body.inert,
-    previousFocus = document.activeElement,
-    previousViewFocus = captureFocus(app),
-    dialogs = [...document.querySelectorAll('dialog[open]')].map((dialog) => [
-      dialog,
-      dialog.inert,
-    ]);
-  closeFinalizing = true;
-  document.body.inert = true;
-  for (const [dialog] of dialogs) dialog.inert = true;
-  let completed = false;
-  try {
-    await finishClose();
-    completed = true;
-  } finally {
-    if (!completed) {
-      for (const [dialog, wasDialogInert] of dialogs) dialog.inert = wasDialogInert;
-      document.body.inert = startup ? !closeGuardReady || startupBodyInert : wasInert;
-      closeFinalizing = false;
-      if (!document.body.inert) {
-        if (previousFocus?.isConnected && previousFocus !== document.body)
-          previousFocus.focus({ preventScroll: true });
-        else restoreFocus(app, previousViewFocus);
-      }
-      if (needsRender) scheduleRender();
-      startRecoveryWhenReady();
-      startRecoveryAcceptanceWhenReady();
-    }
-  }
-  return true;
-}
-registerClose(async (finishClose) => {
-  try {
-    // Until registration completes, no editing or recovery selection is possible.
-    // A native Close delivered during that interval can safely finish directly.
-    if (!closeGuardReady) return await finishProtectedClose(finishClose);
-    if (
-      projectManagerActive &&
-      !documents.dirty &&
-      !documents.hasPendingEdits() &&
-      !closeHasPendingEdits()
-    )
-      return await finishProtectedClose(finishClose);
-    let approved;
-    if (closeHasPendingEdits()) throw Error('Finish or cancel the active edit before closing.');
-    const canClose = await documents.guard('closing Nect', {
-      onApproved: () => {
-        if (closeHasPendingEdits()) throw Error('Finish or cancel the active edit before closing.');
-        approved = {
-          owner: session,
-          generation: documents.generation,
-          operation: documents.operation,
-          projectRevision: session.projectRevision,
-          envelope: session.state,
-        };
-      },
-    });
-    updateDocumentStatus();
-    if (!canClose) return false;
-    await recovery?.flush();
-    const state = session.state,
-      pendingEdit = closeHasPendingEdits();
-    if (
-      session !== approved.owner ||
-      documents.generation !== approved.generation ||
-      documents.operation !== approved.operation ||
-      documents.saving ||
-      documents.transitioning ||
-      session.projectRevision !== approved.projectRevision ||
-      state.sessionId !== approved.envelope.sessionId ||
-      state.expectedRevision !== approved.envelope.expectedRevision ||
-      pendingEdit
-    ) {
-      notify(
-        pendingEdit
-          ? 'Finish or cancel the active edit before closing.'
-          : 'Document changed. Close again.',
-        true,
-      );
-      return false;
-    }
-    // Keep the UI and public command entry points closed until the native
-    // destroy request completes or fails. A failed request releases them.
-    return await finishProtectedClose(finishClose);
-  } catch (error) {
-    notify(error.message, true);
-    return false;
-  }
-})
-  .then(() => {
-    closeGuardReady = true;
-    if (!closeFinalizing) document.body.inert = startupBodyInert;
-    if (libraryEnabled) {
-      void initializeProjectLibraryStartup()
-        .catch(() => false)
-        .finally(() => {
-          if (!projectManagerActive) startRecoveryWhenReady();
-          startRecoveryAcceptanceWhenReady();
-        });
-    } else {
-      startRecoveryWhenReady();
-      startRecoveryAcceptanceWhenReady();
-    }
-  })
-  .catch(() => {
-    closeGuardFailed = true;
-    notify('Close protection unavailable. Restart Nect.', true);
-  });
+registerProjectCloseGuard();
 new window.MutationObserver(updateDocumentStatus).observe(app, { childList: true });
 if (
   desktop &&
@@ -16955,9 +14885,7 @@ window.nect = {
   export: (options) => exportSVG(history.doc, fonts, options),
 };
 
-app.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && event.target.matches('[data-grid-opacity]')) cancelGridOpacity();
-});
+app.addEventListener('keydown', gridOpacityKeydown);
 document.addEventListener('pointercancel', cancelGridOpacity);
 
 app.addEventListener('change', (event) => {
@@ -16991,47 +14919,7 @@ const commandMenuObserver = new MutationObserver(() => {
 });
 commandMenuObserver.observe(app, { childList: true });
 app.append(document.createComment('command-menu-init'));
-document.addEventListener('keydown', (event) => {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || event.repeat)
-    return;
-  if (event.target.closest?.('input, textarea, select, [contenteditable="true"], dialog')) return;
-  const row = event.target.closest?.('[data-layer]');
-  if (!row || !app.contains(row)) return;
-  const layerId = row.dataset.layer;
-  if (event.key.toLowerCase() === 'c') {
-    if (!session.hasLayer(session.activeCompositionId, layerId)) return;
-    event.preventDefault();
-    try {
-      if (compositionActionBusy()) throw Error('Finish or cancel the current edit before copying');
-      layerClipboard.copy({
-        owner: session,
-        generation: documents.generation,
-        compositionId: session.activeCompositionId,
-        layerId,
-      });
-      notify('Layer copied');
-    } catch (error) {
-      notify(error.message, true);
-    }
-  } else if (event.key.toLowerCase() === 'v' && layerClipboard.hasCopy) {
-    event.preventDefault();
-    const context = {
-      owner: session,
-      generation: documents.generation,
-      compositionId: session.activeCompositionId,
-    };
-    const sourceId = layerClipboard.source(context),
-      token = layerClipboard.token(context);
-    if (!sourceId || !token) {
-      notify('Copied Layer is unavailable in this Composition', true);
-      return;
-    }
-    duplicateFocusedLayer(sourceId, token);
-  } else if (event.key.toLowerCase() === 'd') {
-    event.preventDefault();
-    duplicateFocusedLayer(layerId);
-  }
-});
+document.addEventListener('keydown', layerRowClipboardKeydown);
 render();
 if (desktop) {
   Promise.resolve().then(() => void portableUpdater.startAutomaticCheck(app));
@@ -17070,29 +14958,7 @@ document.addEventListener('click', (event) => {
     } else render();
   }
 });
-document.addEventListener('keydown', (event) => {
-  // Modal dialogs own Escape. An open File menu underneath an unsaved-changes
-  // dialog must not cancel the browser's native dialog close action.
-  if (
-    event.key !== 'Escape' ||
-    event.defaultPrevented ||
-    event.isComposing ||
-    lifecycle.isTextComposing() ||
-    event.keyCode === 229 ||
-    editingControl(event.target) ||
-    event.target.closest?.('dialog[open]')
-  )
-    return;
-  const open = [...document.querySelectorAll('.command-menu[open]')];
-  if (!open.length && !gridOpen && !layoutOpen && !guidesOpen) return;
-  event.preventDefault();
-  open.forEach((menu) => (menu.open = false));
-  if (open.length) open[0].querySelector('summary')?.focus();
-  if (gridOpen || layoutOpen || guidesOpen) {
-    closeTransientPanels();
-    render();
-  }
-});
+document.addEventListener('keydown', menuEscapeKeydown);
 
 // Compile-time only. Vite removes this branch and module from ordinary builds.
 startRecoveryAcceptanceWhenReady();
