@@ -2,7 +2,7 @@
 // State and callbacks are injected through ctx; this module never imports main.js.
 import { parameters, parameter } from './core.js';
 import { resolvePortAnchor, graphAnchor } from './graph-wire-anchor.js';
-import { graphWirePath } from './graph-wire-path.js';
+import { graphWirePath, graphWirePreviewPath } from './graph-wire-path.js';
 import { createGraphPanJoystick } from './graph-pan-joystick.js';
 import { unionBounds } from './layout.js';
 export function createGraphRender(ctx) {
@@ -112,7 +112,10 @@ export function createGraphRender(ctx) {
         let [x, y] = graphAnchor(rect, ctx.graphZoom, fromAnchor),
           [xx, yy] = graphAnchor(rect, ctx.graphZoom, toAnchor);
         let cards;
-        if (repeaters.has(n.id) || repeaters.has(q.source)) {
+        const repeaterWire = repeaters.has(n.id) || repeaters.has(q.source);
+        // Reversed edges wrap around cards like repeater links do; ordinary
+        // forward edges keep their direct curve unless a repeater owns them.
+        if (repeaterWire || xx <= x) {
           cardBounds ??= new Map(
             [...graph.querySelectorAll('.node')].map((card) => [
               card.dataset.id,
@@ -125,15 +128,20 @@ export function createGraphRender(ctx) {
             ]),
           );
           const prior = cardBounds.get(q.source),
-            next = cardBounds.get(n.id);
-          if (prior && next)
+            next = cardBounds.get(n.id),
+            usable = (box) => box.right > box.left && box.bottom > box.top;
+          if (prior && next && (repeaterWire || (usable(prior) && usable(next))))
             cards = [
               prior,
               next,
-              ...[...cardBounds.values()].filter((box) => box !== prior && box !== next),
+              ...[...cardBounds.values()].filter(
+                (box) => box !== prior && box !== next && (repeaterWire || usable(box)),
+              ),
             ];
         }
-        html += `<path class="wire" data-wire-source="${esc(q.source)}" data-wire-target="${esc(n.id)}" data-wire-key="${esc(key)}"${q.sourcePort ? ` data-wire-port="${esc(q.sourcePort)}"` : ''} marker-end="url(#graph-wire-direction)" d="${graphWirePath([x, y], [xx, yy], cards)}"/>`;
+        const marker =
+          toAnchor.edge === 'header' ? 'graph-wire-direction-header' : 'graph-wire-direction';
+        html += `<path class="wire" data-wire-source="${esc(q.source)}" data-wire-target="${esc(n.id)}" data-wire-key="${esc(key)}"${q.sourcePort ? ` data-wire-port="${esc(q.sourcePort)}"` : ''} marker-end="url(#${marker})" d="${graphWirePath([x, y], [xx, yy], cards)}"/>`;
       }
     if (ctx.wiring?.pointer) {
       const target = ctx.wiring.disconnect && current().nodes.find((n) => n.id === ctx.wiring.node);
@@ -151,12 +159,12 @@ export function createGraphRender(ctx) {
             x: ctx.wiring.pointer[0],
             y: ctx.wiring.pointer[1],
           });
-          html += `<path class="wire wire-preview" d="M${x},${y} C${x + 80},${y} ${xx - 80},${yy} ${xx},${yy}"/>`;
+          html += `<path class="wire wire-preview" d="${graphWirePreviewPath([x, y], [xx, yy])}"/>`;
         }
       }
     }
     const direction =
-      '<defs><marker id="graph-wire-direction" viewBox="0 0 9 8" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" refX="13" refY="4" orient="auto" overflow="visible"><path d="M1 1L8 4L1 7Z" fill="#507080"/></marker></defs>';
+      '<defs><marker id="graph-wire-direction" viewBox="0 0 9 8" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" refX="13" refY="4" orient="auto" overflow="visible"><path d="M1 1L8 4L1 7Z" fill="#507080"/></marker><marker id="graph-wire-direction-header" viewBox="0 0 9 8" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" refX="9" refY="4" orient="auto" overflow="visible"><path d="M1 1L8 4L1 7Z" fill="#507080"/></marker></defs>';
     svg.innerHTML = html ? direction + html : '';
   }
   function updateGraphBounds(requiredScroll = null) {

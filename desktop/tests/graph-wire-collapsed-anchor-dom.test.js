@@ -186,6 +186,19 @@ test('graph wires keep collapsed-section and collapsed-node anchors through redr
       .map(Number);
     return numbers.slice(-2);
   };
+  const wireMarker = () => wire().getAttribute('marker-end');
+  const assertStraightLead = (label) => {
+    const numbers = wire()
+      .getAttribute('d')
+      .match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi)
+      .map(Number);
+    assert.equal(numbers.length, 10, `${label}: cubic path has a straight lead`);
+    assert.equal(wire().getAttribute('d').startsWith('M'), true);
+    assert.ok(
+      Math.abs(Math.hypot(numbers[8] - numbers[6], numbers[9] - numbers[7]) - 12) < 1e-6,
+      `${label}: final straight lead is 12px`,
+    );
+  };
   const local = (point) => {
     const graph = $('.graph');
     const zoom = Number(graph.style.transform.match(/scale\(([^)]+)\)/)?.[1] || 1),
@@ -219,6 +232,8 @@ test('graph wires keep collapsed-section and collapsed-node anchors through redr
   // keeps a stale, non-zero box for its hidden input; the wire must ignore it.
   assert.equal(row().open, false);
   assertEndNear('closed row uses its summary left edge');
+  assert.equal(wireMarker(), 'url(#graph-wire-direction)');
+  assertStraightLead('closed row');
   const stalePoint = local(center(input()));
   assert.notEqual(stalePoint[1], expectedEnd()[1], 'stale hidden box is below the card');
   const nodeTop = parseFloat(nodeEl().style.top);
@@ -233,6 +248,8 @@ test('graph wires keep collapsed-section and collapsed-node anchors through redr
   flush();
   assert.ok(win.anchorDraws > draws, 'opening a row redraws wires');
   assertEndNear('expanded row returns to the parameter socket center');
+  assert.equal(wireMarker(), 'url(#graph-wire-direction)');
+  assertStraightLead('expanded row');
 
   draws = win.anchorDraws;
   row().open = false;
@@ -274,6 +291,8 @@ test('graph wires keep collapsed-section and collapsed-node anchors through redr
   flush();
   assert.equal(nodeEl().classList.contains('collapsed'), true);
   assertEndNear('collapsed node anchors at the header left edge');
+  assert.equal(wireMarker(), 'url(#graph-wire-direction-header)');
+  assertStraightLead('collapsed node');
   const compactPoint = local(center(input()));
   assert.ok(
     Math.abs(compactPoint[1] - expectedEnd()[1]) > 10,
@@ -287,6 +306,8 @@ test('graph wires keep collapsed-section and collapsed-node anchors through redr
   });
   flush();
   assertEndNear('expanding the node restores the row fallback');
+  assert.equal(wireMarker(), 'url(#graph-wire-direction)');
+  assertStraightLead('restored closed row');
 
   // Selecting Circle 2 makes it the active open row and re-render keeps it open.
   nodeEl().querySelector('[data-tangent-select="c2"]').click();

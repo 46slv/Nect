@@ -100,16 +100,16 @@ export function resolvePortAnchor(port, side = 'input') {
     return center(port.getBoundingClientRect());
   if (collapsed) {
     const header = headerAnchor(node, side);
-    if (header) return header;
+    if (header) return { ...header, edge: 'header' };
   }
   const details = enclosingClosedDetails(port);
   if (details) {
     const section = sectionAnchor(details, side);
-    if (section) return section;
+    if (section) return { ...section, edge: 'summary' };
   }
   if (node) {
     const header = headerAnchor(node, side);
-    if (header) return header;
+    if (header) return { ...header, edge: 'header' };
   }
   const rect = port.getBoundingClientRect?.();
   return hasBox(rect) ? center(rect) : null;
