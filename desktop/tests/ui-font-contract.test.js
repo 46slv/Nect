@@ -7,7 +7,7 @@ test('interface typography uses one replaceable role separate from artwork fonts
   const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
   assert.match(css, /--ui-font-family:\s*'IBM Plex Sans JP', 'Segoe UI', system-ui, sans-serif/);
   assert.match(css, /font-family:\s*var\(--ui-font-family\)/);
-  assert.match(css, /--ui-font-weight-base:\s*300/);
+  assert.match(css, /--ui-font-weight-base:\s*400/);
   assert.match(css, /--ui-font-weight-medium:\s*400/);
   assert.match(css, /--ui-font-weight-strong:\s*400/);
   assert.deepEqual(

@@ -163,6 +163,7 @@ export const browserTestFiles = Object.freeze([
   'tests/rectangle-live-corners.e2e.js',
   'tests/measure-guides.e2e.js',
   'tests/curve-numeric-input.e2e.js',
+  'tests/style-cascade-parity.e2e.js',
 ]);
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
