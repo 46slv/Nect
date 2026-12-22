@@ -44,7 +44,6 @@ statically walks the `desktop/src` ES import graph and rejects new cycles; the
 remaining frozen entries are legacy `core.js` session-command cycles scheduled
 for removal by the extraction PRs.
 
-
 `desktop/src/canvas-overlays.js`, `desktop/src/graph-render.js`,
 `desktop/src/inspector-fields.js` and `desktop/src/inspector-markup.js` are
 read-only render/markup modules extracted from `main.js`. They never import
@@ -61,6 +60,26 @@ controls, `nodeHTML`, `inspectorMarkup`, quick-property and shared panel
 markup. Event registration, document/history mutation and command dispatch
 stay in `main.js`. `node desktop/scripts/check-import-cycles.mjs` must report
 no new cycles after changes to these modules.
+
+`desktop/src/composition-ui.js`, `desktop/src/project-flows.js` and
+`desktop/src/shortcut-router.js` are flow modules extracted from `main.js`.
+They never import `main.js`: live state and host callbacks are injected through
+`ctx` accessors, and pure helpers/constants are imported one-way from their
+owning modules. `composition-ui.js` owns composition tabs/view state, add,
+switch, rename/delete dialogs, deletion-authority history checks and project
+composition import; `project-flows.js` owns the Project Manager bridge,
+New/Open/Save/Save As, project import startup, recovery restore and the
+protected close guard, using the existing `project-manager.js`,
+`new-project-dialog.js`, `project-library-client.js` and recovery APIs through
+injection; `shortcut-router.js` owns the global and localized keydown/keyup
+handlers with their original capture/bubble registration slots and
+`stopImmediatePropagation` priority order (active drag cancel, point-spacing,
+point-delta, numeric expression, rename, gesture and Escape routing,
+Delete/Backspace, Space pan, Undo/Redo, Save/Open/New, Copy/Paste/Duplicate,
+Fit/Zoom, tool and Illustrator shortcuts). `main.js` keeps event listener
+wiring, the `app` click/change/input dispatch, selection/history bindings and
+`window.nect`; `node desktop/scripts/check-import-cycles.mjs` must report no new
+cycles after changes to these modules.
 
 The baseline owners below continue to describe the legacy implementation.
 
