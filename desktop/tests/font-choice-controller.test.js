@@ -417,3 +417,94 @@ test('native font changes preserve effective liga-off defaults and explicit save
   assert.equal(f.commands.length, 0);
   assert.match(f.statuses.at(-1)[0], /did not preserve standard ligatures/);
 });
+
+const tick = (ms = 10) => new Promise((done) => setTimeout(done, ms));
+
+test('async browsing preview is detached, cached and never adds history', async () => {
+  const calls = [],
+    seen = [];
+  const f = fixture(text(), {
+    previewDelayMs: 0,
+    preparePreview: async (choice) => {
+      calls.push(choice.id);
+      return { document: { previewFor: choice.id }, fonts: { f: choice.id } };
+    },
+    onPreview: (document, fonts) => seen.push([document, fonts]),
+  });
+  const row = choice('windows', 'native', { face });
+  await f.controller.select(row);
+  await tick();
+  assert.deepEqual(seen.at(-1), [{ previewFor: 'native' }, { f: 'native' }]);
+  assert.equal(f.history(), 0);
+  assert.equal(f.commands.length, 0);
+  const other = choice('windows', 'other', { face: { ...face, name: 'Other' } });
+  await f.controller.select(other);
+  await tick();
+  assert.deepEqual(seen.at(-1)[0], { previewFor: 'other' });
+  await f.controller.select(row);
+  await tick();
+  assert.deepEqual(calls, ['native', 'other'], 'revisiting a row reuses its preview');
+  assert.deepEqual(seen.at(-1)[0], { previewFor: 'native' });
+  f.controller.cancel();
+  assert.deepEqual(seen.at(-1), [null, undefined]);
+  assert.equal(f.history(), 0);
+});
+
+test('rapid browsing sends only the newest async preview and failures stay silent', async () => {
+  const calls = [],
+    wait = deferred();
+  const f = fixture(text(), {
+    previewDelayMs: 0,
+    preparePreview: async (choice) => {
+      calls.push(choice.id);
+      return choice.id === 'first' ? wait.promise : { previewFor: choice.id };
+    },
+  });
+  const first = choice('windows', 'first', { face: { ...face, name: 'First' } }),
+    second = choice('windows', 'second', { face: { ...face, name: 'Second' } });
+  await f.controller.select(first);
+  await tick();
+  await f.controller.select(second);
+  await tick();
+  assert.deepEqual(f.previews.filter(Boolean).at(-1), { previewFor: 'second' });
+  wait.resolve({ previewFor: 'first' });
+  await tick();
+  assert.deepEqual(
+    f.previews.filter(Boolean).at(-1),
+    { previewFor: 'second' },
+    'a late older preview cannot overwrite the newest selection',
+  );
+  f.controller.cancel();
+
+  const failing = fixture(text(), {
+    previewDelayMs: 0,
+    preparePreview: async () => {
+      throw Error('preview unavailable');
+    },
+  });
+  const row = choice('windows', 'native', { face });
+  await failing.controller.select(row);
+  await tick();
+  assert.equal(failing.previews.filter(Boolean).length, 0);
+  assert.equal(await failing.controller.apply(row), true, 'preview failure never blocks Apply');
+  assert.equal(failing.history(), 1);
+});
+
+test('preview debounce collapses fast pointer movement to the resting row', async () => {
+  const calls = [];
+  const f = fixture(text(), {
+    previewDelayMs: 30,
+    preparePreview: async (choice) => {
+      calls.push(choice.id);
+      return { previewFor: choice.id };
+    },
+  });
+  const a = choice('windows', 'a', { face: { ...face, name: 'A' } }),
+    b = choice('windows', 'b', { face: { ...face, name: 'B' } });
+  await f.controller.select(a);
+  await f.controller.select(b);
+  await tick(60);
+  assert.deepEqual(calls, ['b']);
+  assert.deepEqual(f.previews.filter(Boolean).at(-1), { previewFor: 'b' });
+  f.controller.cancel();
+});

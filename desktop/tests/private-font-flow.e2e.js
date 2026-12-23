@@ -63,13 +63,18 @@ export async function shapePrivateFontText(token, faceIndex, request) {
     ...(modern?{axes:[],advanceHeight:request.size*4}:{}),ascent:request.size*0.8,
     advanceWidth:request.size*2,lineCount:request.text.split('\\n').length,
     glyphCount:[...request.text].length,points:[[0,0],[20,0],[20,10],[0,10]],types:[0,1,1,129]};
-  if (window.privateDelay) return new Promise(resolve => { window.privateFinish = () => resolve({source,outline}); });
+  if (window.privateDelay) return new Promise(resolve => {
+    // Live preview and Apply may both be shaping; finishing resolves every
+    // pending preparation and generation guards discard the stale previews.
+    (window.privatePending ||= []).push(() => resolve({source,outline}));
+    window.privateFinish = () => { for (const finish of window.privatePending.splice(0)) finish(); };
+  });
   return {source,outline};
 }
 `,
   }),
 );
-await page.route('**/src/main.js', async (route) => {
+await page.route('**/src/main.js*', async (route) => {
   const response = await route.fetch();
   await route.fulfill({
     response,
