@@ -2249,7 +2249,6 @@ input[data-scrub-step].scrubbing {
 .picker-category-heading {
   padding: 8px 12px;
   height: 32px;
-  box-sizing: border-box;
   line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
@@ -2261,7 +2260,6 @@ input[data-scrub-step].scrubbing {
 .picker-preview {
   height: 54px;
   flex: none;
-  box-sizing: border-box;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   display: flex;
@@ -2339,7 +2337,6 @@ input[data-scrub-step].scrubbing {
   padding: 8px 12px;
   min-height: 33px;
   flex: none;
-  box-sizing: border-box;
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
@@ -4014,7 +4011,6 @@ input[data-color-scrub-step] {
   min-height: 40px;
   max-height: 40px;
   padding: 3px 12px;
-  box-sizing: border-box;
 }
 .search-panel[aria-label='Font'] .picker-option > span,
 .search-panel[aria-label='Font'] .picker-option > small {
@@ -4042,7 +4038,6 @@ input[data-color-scrub-step] {
 .font-technical-details {
   height: 32px;
   flex: none;
-  box-sizing: border-box;
   padding: 4px 12px;
   display: flex;
   align-items: center;

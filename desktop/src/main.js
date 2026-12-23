@@ -888,19 +888,21 @@ function openSearchPanel({
       refresh();
     }
   };
-  // Pointer browsing previews without scrolling: the row already sits under
-  // the cursor, so moving the highlight must not move the list viewport.
-  list.addEventListener('pointerover', (event) => {
-    if (closed) return;
-    const row = event.target.closest?.('.picker-option');
-    if (!row || !list.contains(row)) return;
-    const id = row.dataset.id;
-    if (id === activeId) return;
-    const item = rows.find((candidate) => candidate.id === id);
-    if (!item || item.disabled) return;
-    activeId = id;
-    highlight(false, true);
-  });
+  // Font-picker pointer browsing previews without scrolling: the row already
+  // sits under the cursor, so moving the highlight must not move the list
+  // viewport. Other search panels keep their original hover behavior.
+  if (previewText !== undefined)
+    list.addEventListener('pointerover', (event) => {
+      if (closed) return;
+      const row = event.target.closest?.('.picker-option');
+      if (!row || !list.contains(row)) return;
+      const id = row.dataset.id;
+      if (id === activeId) return;
+      const item = rows.find((candidate) => candidate.id === id);
+      if (!item || item.disabled) return;
+      activeId = id;
+      highlight(false, true);
+    });
   if (previewText !== undefined)
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog) panel.close(true);
@@ -6930,25 +6932,10 @@ function openFontPicker(control, query = '') {
         previewNode.font = choice.id;
         return withNode(previewNode);
       }
-      if (route === 'set-variable-font') {
-        variableBridge ||= createVariableDocumentPreparer();
-        const token = await owner.prepareCommand(
-          {
-            ...envelope,
-            type: route,
-            payload: {
-              layerId,
-              nodeId,
-              fontId: choice.id,
-              axes: choice.variable ? {} : null,
-            },
-          },
-          variableBridge,
-          { signal },
-        );
-        const prepared = owner.preparedSnapshot(token);
-        return { document: prepared.document, fonts: prepared.fonts };
-      }
+      // Variable preparation stays Apply-only: running it on hover races the
+      // document-open preparation on the shared worker and can stall Apply.
+      // The sample band still shows the face via its registered CSS family.
+      if (route === 'set-variable-font') return null;
       return null;
     },
     async prepareVariable(command, { signal }) {
