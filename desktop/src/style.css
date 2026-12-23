@@ -2151,6 +2151,17 @@ input[data-scrub-step].scrubbing {
   right: 12px;
   left: auto;
   width: min(380px, calc(100vw - 24px));
+  /* Fixed outer box: status/technical toggles only resize the flex list,
+     never the dialog or the rows' resting positions. */
+  display: flex;
+  flex-direction: column;
+  height: min(720px, calc(100vh - 84px));
+  max-height: calc(100vh - 84px);
+}
+.search-panel[aria-label='Font'] .picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 .font-note[role='status']:empty,
 .artwork-duplicate-status:empty {
@@ -2215,7 +2226,12 @@ input[data-scrub-step].scrubbing {
   font-size: 12px;
 }
 .picker-font-discovery output {
+  flex: 1;
   min-width: 0;
+  min-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .picker-font-discovery button {
   flex-shrink: 0;
@@ -2226,13 +2242,57 @@ input[data-scrub-step].scrubbing {
   border-block: 1px solid var(--line);
   overscroll-behavior: contain;
   overflow-anchor: none;
+  /* Reserve the scrollbar gutter from the first paint so late-arriving
+     catalogs cannot narrow rows and rewrap them. */
+  scrollbar-gutter: stable;
 }
 .picker-category-heading {
   padding: 8px 12px;
-  min-height: 32px;
+  height: 32px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   background: #f0f2f4;
   border-bottom: 1px solid var(--line);
+}
+.picker-preview {
+  height: 54px;
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  background: #fafbfc;
+}
+.picker-preview-sample {
+  font-size: 18px;
+  line-height: 22px;
+  height: 22px;
+  flex: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-preview-sample.has-svg svg {
+  display: block;
+  width: 100%;
+  height: 22px;
+}
+.picker-preview-sample.has-svg svg path {
+  fill: #20252b;
+  stroke: none;
+}
+.picker-preview-label {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .picker-category:focus-visible {
   outline: none;
@@ -2274,11 +2334,14 @@ input[data-scrub-step].scrubbing {
 }
 .picker-status {
   display: block;
-  padding: 0 12px;
+  padding: 8px 12px;
+  min-height: 33px;
+  flex: none;
   font-size: 12px;
-}
-.picker-status:not(:empty) {
-  padding-top: 8px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .search-panel footer {
   justify-content: flex-end;
@@ -3934,33 +3997,67 @@ input[data-color-scrub-step] {
 .workspace-panel-bar button:focus-visible {
   outline-offset: -2px;
 }
-/* Font family headings carry the family; child rows show real style labels. */
+/* Font family headings carry the family; child rows show real style labels.
+   Fixed tracks and one-line ellipsis keep every row box identical whatever
+   face, badge or detail text it carries: selection changes background only. */
 .search-panel[aria-label='Font'] .picker-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-rows: 18px 14px;
   gap: 2px 8px;
-  align-items: start;
+  align-items: center;
+  align-content: center;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  padding: 3px 12px;
 }
 .search-panel[aria-label='Font'] .picker-option > span,
 .search-panel[aria-label='Font'] .picker-option > small {
   grid-column: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-panel[aria-label='Font'] .picker-option > span {
+  line-height: 18px;
 }
 .search-panel[aria-label='Font'] .picker-option > small {
   grid-row: 2;
+  line-height: 14px;
 }
 .search-panel[aria-label='Font'] .picker-star {
   grid-column: 2;
   grid-row: 1 / span 2;
+  align-self: center;
+}
+.search-panel[aria-label='Font'] .picker-category .picker-option {
+  padding-left: 24px;
 }
 .font-technical-details {
+  height: 32px;
+  flex: none;
   padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--muted);
+  overflow: hidden;
+}
+.font-technical-details[hidden] {
+  display: flex;
+  visibility: hidden;
+}
+.font-technical-details summary {
+  flex: none;
+  white-space: nowrap;
 }
 .font-technical-details code {
-  display: block;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Keep intrinsic graph content from widening the top-level viewport. */
 #app {

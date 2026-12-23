@@ -116,7 +116,8 @@ test('browser runner preserves all 55 original scripts, arguments, order, and CS
     'tests/svg-to-png.e2e.js',
   ]);
   assert.deepEqual(browserTestFiles.slice(75, 76), ['tests/unified-font-picker.e2e.js']);
-  assert.deepEqual(browserTestFiles.slice(76), [
+  assert.deepEqual(browserTestFiles.slice(76, 77), ['tests/font-picker-live-preview.e2e.js']);
+  assert.deepEqual(browserTestFiles.slice(77), [
     'tests/private-font-flow.e2e.js',
     'tests/ui-font.e2e.js',
     'tests/hsl-workspace-integration.e2e.js',
@@ -204,8 +205,8 @@ test('browser runner preserves all 55 original scripts, arguments, order, and CS
     'tests/style-cascade-parity.e2e.js',
     'tests/graph-wire-direction.e2e.js',
   ]);
-  assert.equal(browserTestFiles.length, 162);
-  assert.equal(new Set(browserTestFiles).size, 162);
+  assert.equal(browserTestFiles.length, 163);
+  assert.equal(new Set(browserTestFiles).size, 163);
   assert.ok(Object.isFrozen(browserTestFiles));
   const workflow = await readFile(
     new URL('../../.github/workflows/verify-windows.yml', import.meta.url),

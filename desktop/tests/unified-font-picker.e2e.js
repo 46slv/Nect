@@ -91,7 +91,7 @@ export const outlineOsText = async () => { throw Error('No legacy font-name fall
 );
 // Test-only read access to the project history. Active CommandSession revisions
 // restart when project Undo/Redo restores a composition; they are not a global edit count.
-await page.route('**/src/main.js', async (route) => {
+await page.route('**/src/main.js*', async (route) => {
   const response = await route.fetch();
   const source = await response.text();
   await route.fulfill({
@@ -287,7 +287,11 @@ try {
   await apply();
   assert.equal((await live(f.text.id)).type, 'Text');
   assert.deepEqual((await live(f.text.id)).osFont.face, face);
-  assert.deepEqual(await page.evaluate(() => window.unifiedAxesFaces), [face]);
+  // Browsing previews prepare the exact face on hover/keyboard highlight;
+  // every axes query must still ask for this exact descriptor only.
+  const axesFaces = await page.evaluate(() => window.unifiedAxesFaces);
+  assert.ok(axesFaces.length >= 1);
+  for (const axesFace of axesFaces) assert.deepEqual(axesFace, face);
   assert.deepEqual(await page.evaluate(() => window.unifiedRequests.at(-1).face), face);
   assert.equal((await state()).document.includes('localizedNames'), false);
   assert.equal((await live(f.text.id)).osFont.outline.ligatures, false);

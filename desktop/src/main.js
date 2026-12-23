@@ -10,6 +10,7 @@ import {
   migrateFontFavorites,
   fontFamilyGroups,
   FONT_FILE_IMPORT_REQUIRED,
+  fontPickerCapability,
   sameFontFace,
 } from './font-choice-ui.js';
 import {
@@ -82,7 +83,7 @@ import {
 } from './direct-selection.js';
 import { hasLayerSolo, layerIsVisible } from './layer-visibility.js';
 import { osTextIntent } from './os-font-outline.js';
-import { desktopTextIntent } from './desktop-font-text.js';
+import { desktopTextIntent, desktopOsReference } from './desktop-font-text.js';
 import { queryShapeSources, directGeometryUses } from './source-navigation.js';
 import { nodeCatalog, nodeCategories, nodePickerItems, searchNodeItems } from './node-catalog.js';
 import { createViewerState, mountViewers, updateViewers } from './node-viewers.js';
@@ -195,6 +196,8 @@ function openSearchPanel({
   maxVisible,
   context,
   fallbackFocus,
+  previewText,
+  previewFontForItem,
 }) {
   const previousFocus = document.activeElement;
   const dialog = document.createElement('dialog');
@@ -356,6 +359,19 @@ function openSearchPanel({
     technicalDetails.append(summary, technicalIdentity);
     dialog.querySelector('footer').before(technicalDetails);
   }
+  // Fixed-height sample band (font picker only): its box never changes size,
+  // so switching the highlighted face cannot shift the list below it.
+  let previewBand, previewSample, previewLabel;
+  if (previewText !== undefined) {
+    previewBand = document.createElement('div');
+    previewBand.className = 'picker-preview';
+    previewSample = document.createElement('div');
+    previewSample.className = 'picker-preview-sample';
+    previewLabel = document.createElement('div');
+    previewLabel.className = 'picker-preview-label';
+    previewBand.append(previewSample, previewLabel);
+    list.before(previewBand);
+  }
   let categoryId = '';
   const expandedCategories = new Set(categories?.slice(0, 1).map((category) => category.id));
   const familyByItem = new Map(
@@ -444,13 +460,31 @@ function openSearchPanel({
         ? `${item.choice.source} · ${item.technicalIdentity}`
         : '';
     }
+    if (previewBand) {
+      previewSample.classList.remove('has-svg');
+      const raw = rows.find((item) => item.id === activeId);
+      const font = raw ? previewFontForItem?.(raw) : null;
+      previewSample.textContent = previewText?.trim()
+        ? previewText.replace(/\s*\n\s*/g, ' ')
+        : 'Ag 0123';
+      previewBand.title = previewText?.trim() ? previewText : '';
+      previewLabel.textContent = raw?.label || '';
+      previewSample.style.fontFamily = font?.family || '';
+      previewSample.style.fontWeight = font?.weight || '';
+      previewSample.style.fontStyle = font?.style || '';
+      previewSample.style.fontStretch = font?.stretch || '';
+    }
     if (forceNotify || lastNotified !== activeId) {
       lastNotified = activeId;
       if (!maxVisible) status.textContent = '';
       onSelect?.(active());
     }
   }
-  function refresh({ preserveSelection = false, scroll = !categories } = {}) {
+  function refresh({
+    preserveSelection = false,
+    scroll = !categories,
+    preserveScroll = false,
+  } = {}) {
     const words = input.value.trim().normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
     if (closed) return;
     rows = filterItems
@@ -597,7 +631,9 @@ function openSearchPanel({
           if (closed || composing) return;
           if (expandedFamilies.has(family.id)) expandedFamilies.delete(family.id);
           else expandedFamilies.add(family.id);
-          refresh();
+          // Expanding/collapsing one family never moves the viewport: rows
+          // above keep their exact position and the clicked heading stays put.
+          refresh({ preserveScroll: true, scroll: false });
           const next = [...list.children].find((entry) => entry.dataset.fontFamily === family.id);
           next?.focus({ preventScroll: true });
           reveal(next?.querySelector('.picker-family-heading'));
@@ -692,7 +728,7 @@ function openSearchPanel({
       scrollSpace.style.height = `${Math.max(parseFloat(scrollSpace.style.height) || 0, scrollTop + list.clientHeight - contentEnd)}px`;
     }
     highlight(scroll);
-    if (categories) list.scrollTop = scrollTop;
+    if (categories || preserveScroll) list.scrollTop = scrollTop;
     if (!candidates.length)
       status.textContent = categories ? '該当するノードはありません' : 'No matches';
     else if (maxVisible)
@@ -762,6 +798,20 @@ function openSearchPanel({
       if (closed) return;
       status.textContent = text;
       apply.disabled = !ready || !active();
+    },
+    // Swap the fixed-height band sample between live text (CSS face) and the
+    // evaluated preview outlines; both occupy the same 22px line box.
+    setPreviewSampleSvg(markup) {
+      if (closed || !previewBand) return;
+      if (markup) {
+        previewSample.innerHTML = markup;
+        previewSample.classList.add('has-svg');
+      } else if (previewSample.classList.contains('has-svg')) {
+        previewSample.classList.remove('has-svg');
+        previewSample.textContent = previewText?.trim()
+          ? previewText.replace(/\s*\n\s*/g, ' ')
+          : 'Ag 0123';
+      }
     },
     updateFontItems,
     updateFontDiscovery,
@@ -838,6 +888,25 @@ function openSearchPanel({
       refresh();
     }
   };
+  // Font-picker pointer browsing previews without scrolling: the row already
+  // sits under the cursor, so moving the highlight must not move the list
+  // viewport. Other search panels keep their original hover behavior.
+  if (previewText !== undefined)
+    list.addEventListener('pointerover', (event) => {
+      if (closed) return;
+      const row = event.target.closest?.('.picker-option');
+      if (!row || !list.contains(row)) return;
+      const id = row.dataset.id;
+      if (id === activeId) return;
+      const item = rows.find((candidate) => candidate.id === id);
+      if (!item || item.disabled) return;
+      activeId = id;
+      highlight(false, true);
+    });
+  if (previewText !== undefined)
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) panel.close(true);
+    });
   dialog.addEventListener('keydown', (event) => {
     event.stopPropagation();
     if (event.isComposing || event.keyCode === 229 || composing) return;
@@ -6759,6 +6828,32 @@ function openFontPicker(control, query = '') {
   });
   const items = collectItems();
   const favorites = migrateFontFavorites(fontFavorites(), items);
+  // Evaluated preview outlines for the picker's fixed-height sample band:
+  // the same geometry the canvas shows, scaled into the band's 22px line.
+  function previewBandSvg(doc) {
+    try {
+      const layer = doc.layers.find((candidate) => candidate.id === layerId);
+      if (!layer) return null;
+      const fonts = resolveFonts(doc, {
+        ...activeFonts(),
+        ...(variablePreviewFonts || {}),
+      });
+      const evaluated = evaluate({ ...layer, output: nodeId }, fonts, doc.imageAssets, doc);
+      if (!evaluated?.path || evaluated.error) return null;
+      const rect = boundsFromPathBounds(pathBounds(evaluated.path));
+      if (
+        ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ||
+        rect.width <= 0 ||
+        rect.height <= 0
+      )
+        return null;
+      const shape = layerShape({ ...layer, output: nodeId }, evaluated.path);
+      if (!shape) return null;
+      return `<svg class="picker-preview-svg" viewBox="${rect.x} ${rect.y} ${rect.width} ${rect.height}" preserveAspectRatio="xMinYMid meet" aria-hidden="true">${shape}</svg>`;
+    } catch {
+      return null;
+    }
+  }
   let picker;
   const controller = createFontChoiceController({
     owner,
@@ -6792,6 +6887,57 @@ function openFontPicker(control, query = '') {
     },
     prepareWindows: (node, face, options) => prepareDesktopText(node, face, options.settings, true),
     preparePrivate: (node, choice, options) => preparePrivateText(node, choice, options.settings),
+    async preparePreview(choice, { signal } = {}) {
+      // Installed bytes are read only on Apply (existing discovery contract);
+      // every other route previews on a detached clone of the committed doc.
+      if (choice.source === 'installed') return null;
+      const route = fontPickerCapability(source, choice, { characterIds })?.route;
+      const base = history.doc,
+        layer = base.layers.find((candidate) => candidate.id === layerId),
+        liveNode = layer?.nodes.find((candidate) => candidate.id === nodeId);
+      if (!liveNode || signal?.aborted) return null;
+      const withNode = (previewNode) => ({
+        ...base,
+        layers: base.layers.map((candidate) =>
+          candidate.id === layerId
+            ? {
+                ...candidate,
+                nodes: candidate.nodes.map((entry) => (entry.id === nodeId ? previewNode : entry)),
+              }
+            : candidate,
+        ),
+      });
+      if (route === 'set-os-font-text') {
+        const settings = { ligatures: liveNode.osFont?.outline?.ligatures ?? false },
+          origin = structuredClone(source),
+          outline =
+            choice.source === 'file-native'
+              ? (await preparePrivateText(origin, choice, settings)).outline
+              : await prepareDesktopText(origin, choice.face, settings, true);
+        if (signal?.aborted || !sameFontFace(outline?.face, choice.face))
+          throw Error('Font response did not match the selected face');
+        return withNode({
+          ...structuredClone(liveNode),
+          font: 'default',
+          osFont: desktopOsReference(
+            outline,
+            choice.source === 'file-native' ? choice.sourceRef : undefined,
+          ),
+        });
+      }
+      if (route === 'replace-os-text-font') {
+        if (choice.source !== 'embedded') return null;
+        const previewNode = structuredClone(liveNode);
+        delete previewNode.osFont;
+        previewNode.font = choice.id;
+        return withNode(previewNode);
+      }
+      // Variable preparation stays Apply-only: running it on hover races the
+      // document-open preparation on the shared worker and can stall Apply.
+      // The sample band still shows the face via its registered CSS family.
+      if (route === 'set-variable-font') return null;
+      return null;
+    },
     async prepareVariable(command, { signal }) {
       variableBridge ||= createVariableDocumentPreparer();
       const bridge = variableBridge;
@@ -6811,8 +6957,11 @@ function openFontPicker(control, query = '') {
         },
       };
     },
-    onPreview(document) {
+    onPreview(document, fonts) {
       fontPreview = document;
+      if (fonts) variablePreviewFonts = fonts;
+      else if (!document) variablePreviewFonts = null;
+      picker?.setPreviewSampleSvg?.(document ? previewBandSvg(document) : null);
       updateCanvas(true);
     },
     onStatus(message, ready) {
@@ -6835,6 +6984,27 @@ function openFontPicker(control, query = '') {
     action: 'Apply font',
     items,
     query,
+    previewText: source.text,
+    previewFontForItem(item) {
+      const choice = item.choice;
+      if (choice.source === 'windows' && choice.face)
+        return {
+          family: `"${choice.face.family}"`,
+          weight: String(choice.face.weight || 400),
+          style: choice.face.style ? 'italic' : 'normal',
+          stretch: choice.face.stretch ? `${Math.round((choice.face.stretch / 5) * 100)}%` : '',
+        };
+      if (choice.source === 'embedded') {
+        const family = ensureEditorFontFamily(choice.id || 'default');
+        return family ? { family: `"${family}"` } : null;
+      }
+      if (choice.source === 'installed' && item.metadata?.family)
+        return {
+          family: `"${item.metadata.family}"`,
+          weight: item.metadata.weightClass ? String(item.metadata.weightClass) : '',
+        };
+      return null;
+    },
     selectedId: context
       ? items.find((row) => row.choice.source === 'embedded' && row.choice.id === control.value)?.id
       : selectedFontPickerId(source, items),
@@ -9808,6 +9978,32 @@ document.addEventListener('selectionchange', () => {
   if (document.activeElement?.matches('.canvas-text-editor')) updateCanvas();
 });
 const editorFonts = new Map();
+/** Register (once per asset data) a CSS family for an embedded font face. */
+function ensureEditorFontFamily(fontId) {
+  if (typeof FontFace !== 'function' || !fontId) return '';
+  const asset = history.doc.fontAssets?.[fontId];
+  if (!editorFonts.has(fontId) || editorFonts.get(fontId).data !== asset?.data) {
+    const old = editorFonts.get(fontId);
+    if (old) document.fonts.delete(old.face);
+    const family = 'NectEditor_' + fontId.replace(/[^a-zA-Z0-9_]/g, '_');
+    const source = asset
+      ? Uint8Array.from(atob(asset.data), (c) => c.charCodeAt(0)).buffer
+      : 'url(/fonts/DejaVuSans.ttf)';
+    const face = new FontFace(family, source);
+    editorFonts.set(fontId, {
+      family,
+      face,
+      data: asset?.data,
+      ready: face
+        .load()
+        .then((loaded) => {
+          if (editorFonts.get(fontId)?.face === loaded) document.fonts.add(loaded);
+        })
+        .catch(() => {}),
+    });
+  }
+  return editorFonts.get(fontId).family;
+}
 function positionCanvasTextEditor() {
   const editor = app.querySelector('.canvas-text-editor'),
     context = editor && canvasTextContext();
@@ -9840,30 +10036,7 @@ function positionCanvasTextEditor() {
   });
   // Same local face for the native IME caret. Outlines/caret geometry remain authoritative.
   const fontId = context.n.font;
-  if (typeof FontFace === 'function') {
-    const asset = history.doc.fontAssets?.[fontId];
-    if (!editorFonts.has(fontId) || editorFonts.get(fontId).data !== asset?.data) {
-      const old = editorFonts.get(fontId);
-      if (old) document.fonts.delete(old.face);
-      const family = 'NectEditor_' + fontId.replace(/[^a-zA-Z0-9_]/g, '_');
-      const source = asset
-        ? Uint8Array.from(atob(asset.data), (c) => c.charCodeAt(0)).buffer
-        : 'url(/fonts/DejaVuSans.ttf)';
-      const face = new FontFace(family, source);
-      editorFonts.set(fontId, {
-        family,
-        face,
-        data: asset?.data,
-        ready: face
-          .load()
-          .then((loaded) => {
-            if (editorFonts.get(fontId)?.face === loaded) document.fonts.add(loaded);
-          })
-          .catch(() => {}),
-      });
-    }
-    editor.style.fontFamily = editorFonts.get(fontId).family;
-  }
+  if (typeof FontFace === 'function') editor.style.fontFamily = ensureEditorFontFamily(fontId);
 }
 function compactTextInspector() {
   const inspector = app.querySelector('.inspector-body');

@@ -19,6 +19,8 @@ export function createFontChoiceController({
   prepareWindows,
   preparePrivate,
   prepareVariable,
+  preparePreview = null,
+  previewDelayMs = 90,
   onPreview = () => {},
   onStatus = () => {},
   onApplied = () => {},
@@ -33,6 +35,45 @@ export function createFontChoiceController({
     gesture = null,
     pending = Promise.resolve(),
     abort;
+  // Async canvas previews (native/variable/replacement) are debounced, cached
+  // per row for this picker, and admitted only for the newest selection.
+  let previewTimer = null;
+  const previewCache = new Map();
+  function clearPreviewTimer() {
+    if (previewTimer !== null) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+  }
+  function schedulePreview(request, row, choice) {
+    if (!preparePreview) return;
+    clearPreviewTimer();
+    previewTimer = setTimeout(() => {
+      previewTimer = null;
+      if (closed || request !== serial) return;
+      let cached = previewCache.get(row.key);
+      if (!cached) {
+        const signal = abort?.signal;
+        cached = (async () => {
+          try {
+            return await preparePreview(structuredClone(choice), { signal });
+          } catch {
+            return null;
+          }
+        })();
+        previewCache.set(row.key, cached);
+      }
+      void cached.then((result) => {
+        if (!result && abort?.signal?.aborted) previewCache.delete(row.key);
+        if (closed || request !== serial || !fresh() || !result) return;
+        const document =
+          typeof result === 'object' && 'document' in result ? result.document : result;
+        const fonts = typeof result === 'object' && 'fonts' in result ? result.fonts : undefined;
+        if (document) onPreview(document, fonts);
+      });
+    }, previewDelayMs);
+    previewTimer.unref?.();
+  }
   const fresh = () =>
     !closed &&
     isCurrent() &&
@@ -50,6 +91,7 @@ export function createFontChoiceController({
   }
   function select(row) {
     const request = ++serial;
+    clearPreviewTimer();
     abort?.abort();
     abort = createVariablePreparationController();
     ready = null;
@@ -73,13 +115,15 @@ export function createFontChoiceController({
         }
         if (route === 'set-variable-font' || route === 'set-os-font-text') {
           ready = { key: row.key, choice, route };
-          onStatus('Ready · prepared on Apply', true);
+          onStatus('Ready', true);
+          schedulePreview(request, row, choice);
           return;
         }
         onStatus('', false);
         if (route === 'replace-os-text-font') {
           ready = { key: row.key, choice, route };
           onStatus('Ready', true);
+          schedulePreview(request, row, choice);
           return;
         }
         gesture = owner.dispatch({
@@ -186,6 +230,7 @@ export function createFontChoiceController({
           : owner.dispatch({ ...envelope, type: route, payload });
       }
       closed = true;
+      clearPreviewTimer();
       ready = null;
       onPreview(null);
       onApplied(result);
@@ -209,6 +254,8 @@ export function createFontChoiceController({
       if (closed) return;
       closed = true;
       ++serial;
+      clearPreviewTimer();
+      previewCache.clear();
       abort?.abort();
       ready = null;
       cancelGesture();
