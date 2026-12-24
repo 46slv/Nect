@@ -45,19 +45,30 @@ export async function openSVGSource() {
 
 export async function releaseProject(binding) {
   if (desktop && binding?.token)
-    await invoke('release_project', { token: binding.token }).catch(nativeError);
+    await invoke(binding.token.startsWith('drive:') ? 'drive_release' : 'release_project', {
+      token: binding.token,
+    }).catch(nativeError);
 }
 
-export async function writeProject({ contents, binding, operation }) {
+export async function writeProject({ contents, binding, operation, destination }) {
   if (!desktop) {
     await saveFile(contents, 'nect-project.json', 'json');
     return { path: 'nect-project.json', download: true };
   }
-  const result = await invoke('save_project', {
-    contents,
-    token: binding?.token || null,
-    operation,
-  }).catch(nativeError);
+  const result = await (
+    destination?.kind === 'drive'
+      ? invoke('drive_save_as', {
+          contents,
+          name: destination.name,
+          chooseFolder: !!destination.chooseFolder,
+          operation,
+        })
+      : invoke(binding?.token?.startsWith('drive:') ? 'drive_save' : 'save_project', {
+          contents,
+          token: binding?.token || null,
+          operation,
+        })
+  ).catch(nativeError);
   if (!result) return null;
   if (result[2] !== operation) {
     // A Save As response can allocate a token even when its envelope is rejected.
@@ -332,3 +343,29 @@ export async function shapePrivateFontText(token, faceIndex, request) {
   if (!desktop) throw Error('Font files require the Windows desktop app');
   return invoke('shape_private_font_text', { token, faceIndex, request }).catch(nativeError);
 }
+
+// Native direct Drive; never expose OAuth credentials or arbitrary remote paths.
+export const driveCloud = Object.freeze({
+  getState: () =>
+    desktop ? invoke('drive_get_state').catch(nativeError) : Promise.resolve({ available: false }),
+  importClient: () => invoke('drive_import_client').catch(nativeError),
+  connect: () => invoke('drive_connect').catch(nativeError),
+  disconnect: () => invoke('drive_disconnect').catch(nativeError),
+  openPicker: async () => {
+    const r = await invoke('drive_open_picker').catch(nativeError);
+    return r && { binding: { token: r[0], path: r[1] }, contents: r[2] };
+  },
+  openRecent: async (id) => {
+    const r = await invoke('drive_open_recent', { id }).catch(nativeError);
+    return r && { binding: { token: r[0], path: r[1] }, contents: r[2] };
+  },
+  create: async ({ projectName, contents }) => {
+    const r = await invoke('drive_save_as', {
+      name: projectName,
+      contents,
+      chooseFolder: false,
+      operation: 0,
+    }).catch(nativeError);
+    return r && { binding: { token: r[0], path: r[1] }, path: r[1] };
+  },
+});

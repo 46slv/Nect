@@ -15,6 +15,7 @@ mod desktop_font_layout;
 mod document_storage;
 mod file_association;
 mod fs_resilience;
+mod google_drive;
 mod os_font_outlines;
 mod private_fonts;
 #[cfg(feature = "recovery-acceptance-test")]
@@ -272,6 +273,7 @@ fn run(
         .manage(private_fonts::PrivateFonts::default())
         .manage(Recovery::default())
         .manage(ProjectLibrary::default())
+        .manage(google_drive::GoogleDrive::default())
         .invoke_handler(tauri::generate_handler![
             build_identity::query_build_identity,
             updater::check_for_update,
@@ -308,6 +310,15 @@ fn run(
             list_recovery,
             read_recovery,
             acknowledge_recovery,
+            google_drive::drive_get_state,
+            google_drive::drive_import_client,
+            google_drive::drive_connect,
+            google_drive::drive_disconnect,
+            google_drive::drive_open_picker,
+            google_drive::drive_open_recent,
+            google_drive::drive_save,
+            google_drive::drive_save_as,
+            google_drive::drive_release,
             project_library::get_project_library_state,
             project_library::ensure_default_project_location,
             project_library::pick_and_add_project_location,

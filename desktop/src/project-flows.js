@@ -33,6 +33,21 @@ export function createProjectFlows(ctx) {
     closeHasPendingEdits,
     scheduleRender,
   } = ctx;
+  const cloud = projectLibrary?.cloud;
+  const CLOUD_ID = '__nect_drive_direct';
+  const cloudLocation = {
+    id: CLOUD_ID,
+    name: 'Google Drive (cloud)',
+    kind: 'cloud',
+    path: 'My Drive',
+  };
+  async function cloudLocations(locations) {
+    let state;
+    try {
+      state = await cloud?.getState();
+    } catch {}
+    return state?.available && state.connected ? [...locations, cloudLocation] : locations;
+  }
   let startupRecoveryPending = isDesktop();
   let startupRecoveryAcceptancePending = true;
 
@@ -60,7 +75,13 @@ export function createProjectFlows(ctx) {
       : String(error ?? 'Operation failed');
   }
   function updateProjectThumbnail(path) {
-    if (!ctx.libraryEnabled || typeof path !== 'string' || !path) return Promise.resolve(false);
+    if (
+      !ctx.libraryEnabled ||
+      typeof path !== 'string' ||
+      !path ||
+      path.startsWith('Google Drive / ')
+    )
+      return Promise.resolve(false);
     let svg;
     try {
       svg = exportSVG(
@@ -113,6 +134,14 @@ export function createProjectFlows(ctx) {
           }
         },
       },
+      cloud: cloud && {
+        getState: cloud.getState,
+        importClient: cloud.importClient,
+        connect: cloud.connect,
+        disconnect: cloud.disconnect,
+        openPicker: () => openCloudProject(() => cloud.openPicker()),
+        openRecent: (id) => openCloudProject(() => cloud.openRecent(id)),
+      },
       onOpenProject: (path) => openLibraryPath(path),
       onOpenFile: () => openProjectFileFlow({ fromManager: true }),
       onNewProject: () => runNewProjectFlow({ fromManager: true }),
@@ -161,7 +190,7 @@ export function createProjectFlows(ctx) {
     if (!added) return null;
     const next = await refreshLibraryState();
     return {
-      locations: next?.locations || [added],
+      locations: await cloudLocations(next?.locations || [added]),
       defaultLocationId: next?.defaultLocationId ?? null,
       ...(added?.id ? { addedId: added.id } : {}),
     };
@@ -203,9 +232,9 @@ export function createProjectFlows(ctx) {
         await refreshLibraryState();
       } catch {}
       const managerContext = fromManager ? ctx.projectManager?.getContext?.() : null;
-      const locations = Array.isArray(ctx.libraryState?.locations)
-        ? ctx.libraryState.locations
-        : [];
+      const locations = await cloudLocations(
+        Array.isArray(ctx.libraryState?.locations) ? ctx.libraryState.locations : [],
+      );
       const defaultId =
         ctx.libraryState?.defaultLocationId &&
         locations.some((location) => location.id === ctx.libraryState.defaultLocationId)
@@ -254,19 +283,29 @@ export function createProjectFlows(ctx) {
     if (ctx.libraryEnabled && size.locationId) {
       let created = null;
       try {
-        created = await projectLibrary.createProject({
+        const create = size.locationId === CLOUD_ID ? cloud.create : projectLibrary.createProject;
+        created = await create({
           locationId: size.locationId,
           subpath: size.subpath || '',
           projectName,
           contents: serializeProject(project),
         });
       } catch (error) {
-        notify(managerErrorMessage(error), true);
+        const message = managerErrorMessage(error);
+        if (fromManager) ctx.projectManager?.reportError?.(message);
+        else notify(message, true);
         return false;
       }
       if (!created?.binding?.token) {
-        notify('Project could not be created', true);
+        if (fromManager) ctx.projectManager?.reportError?.('Project could not be created');
+        else notify('Project could not be created', true);
         return false;
+      }
+      if (!isCurrent()) {
+        await ctx.documents.releaseUnused(created.binding);
+        throw Error(
+          'The project was created, but the editor changed. Open the new project from Recent.',
+        );
       }
       binding = created.binding;
     }
@@ -290,10 +329,14 @@ export function createProjectFlows(ctx) {
   }
   async function openLibraryPath(path) {
     if (typeof path !== 'string' || !path) return false;
+    return openCloudProject(() => projectLibrary.openFromPath(path));
+  }
+  async function openCloudProject(open) {
+    if (ctx.documents.saving || ctx.documents.transitioning) return false;
     const request = ++ctx.openRequest,
       before = readDocument(),
       generation = ctx.documents.generation;
-    const opened = await projectLibrary.openFromPath(path);
+    const opened = await open();
     try {
       if (request !== ctx.openRequest || generation !== ctx.documents.generation) return false;
       if (readDocument() !== before)
@@ -408,9 +451,49 @@ export function createProjectFlows(ctx) {
     showProjectManager();
     return true;
   }
-  async function saveProjectFlow(saveAs = false) {
+  async function saveDriveAsFlow() {
+    if (
+      !cloud ||
+      ctx.documents.saving ||
+      ctx.documents.transitioning ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    const state = await cloud.getState();
+    if (!state.connected) throw Error('Connect Google Drive in Project Manager first.');
+    const generation = ctx.documents.generation;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'composition-rename-dialog drive-save-dialog';
+    dialog.innerHTML =
+      '<form method="dialog"><h3>Save to Google Drive</h3><label>Project name <input name="name" required maxlength="100" autocomplete="off"></label><label class="drive-folder-choice"><input name="folder" type="checkbox"> Choose folder</label><footer><button type="submit" value="cancel" formnovalidate>Cancel</button><button type="submit" value="save" class="pm-primary">Save</button></footer></form>';
+    dialog.querySelector('input[name=name]').value =
+      ctx.documents.binding?.path?.split(/[\\/]/).pop() || 'Untitled.nect';
+    document.body.append(dialog);
+    const destination = await new Promise((resolve) => {
+      dialog.addEventListener(
+        'close',
+        () => {
+          const result =
+            dialog.returnValue === 'save'
+              ? {
+                  kind: 'drive',
+                  name: dialog.querySelector('input[name=name]').value,
+                  chooseFolder: dialog.querySelector('input[name=folder]').checked,
+                }
+              : null;
+          dialog.remove();
+          resolve(result);
+        },
+        { once: true },
+      );
+      dialog.showModal();
+    });
+    if (!destination || generation !== ctx.documents.generation) return;
+    await saveProjectFlow(true, destination);
+  }
+  async function saveProjectFlow(saveAs = false, destination = undefined) {
     try {
-      const pending = ctx.documents.save(saveAs);
+      const pending = ctx.documents.save(saveAs, destination);
       updateDocumentStatus();
       if (await pending) notify(isDesktop() ? 'Project saved' : 'Project download started');
     } finally {
@@ -630,6 +713,7 @@ export function createProjectFlows(ctx) {
     runNewProjectFlow,
     openProjectFileFlow,
     saveProjectFlow,
+    saveDriveAsFlow,
     showRecoveryCopies,
     startRecoveryAcceptanceWhenReady,
     registerProjectCloseGuard,

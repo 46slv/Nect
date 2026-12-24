@@ -202,6 +202,7 @@ export function createProjectManager({
   onStateChange = () => {},
   onError = () => {},
   update = null,
+  cloud = null,
   storageKey = PROJECT_MANAGER_VIEW_KEY,
 } = {}) {
   if (!container || typeof container.replaceChildren !== 'function')
@@ -226,6 +227,8 @@ export function createProjectManager({
   };
 
   let state = normalizeState(null);
+  let cloudState = null;
+  let cloudBusy = false;
   let stateLoaded = false;
   let selectedLocationId = null;
   let subpath = '';
@@ -396,11 +399,41 @@ export function createProjectManager({
     const updateSection = update
       ? `<section class="pm-section pm-update-section" aria-label="Updates"><div class="pm-section-head"><h2>Updates</h2></div><div class="pm-update-region" data-pm-update-region>${updateMarkup()}</div></section>`
       : '';
+    const cloudSection = cloudState?.available
+      ? '<section class="pm-section" aria-label="Google Drive cloud"><div class="pm-section-head"><h2>Google Drive (cloud)</h2></div><div class="pm-list" data-pm-cloud>' +
+        (cloudBusy
+          ? '<span class="pm-muted" role="status">Waiting for Google Drive...</span>'
+          : !cloudState.configured
+            ? '<button type="button" data-pm-cloud-import>Set Up...</button>'
+            : cloudState.connected
+              ? '<button type="button" data-pm-cloud-open>Open from Drive...</button><button type="button" data-pm-cloud-connect>Reconnect</button><button type="button" data-pm-cloud-disconnect>Disconnect</button>'
+              : '<button type="button" data-pm-cloud-connect>Connect</button><button type="button" data-pm-cloud-import>Change OAuth Client...</button>') +
+        (cloudState.connected
+          ? '<span class="pm-muted">' +
+            esc(cloudState.accountLabel || 'Connected') +
+            '</span>' +
+            (Array.isArray(cloudState.recentFiles)
+              ? cloudState.recentFiles
+                  .map(
+                    (entry) =>
+                      '<button type="button" class="pm-recent" data-pm-cloud-recent="' +
+                      esc(entry.id) +
+                      '"' +
+                      (cloudBusy ? ' disabled' : '') +
+                      '>' +
+                      esc(entry.name) +
+                      '</button>',
+                  )
+                  .join('')
+              : '')
+          : '') +
+        '</div></section>'
+      : '';
     sidebarEl.innerHTML = `<div class="pm-brand"><b>Nect</b><small>Projects</small></div><section class="pm-section" aria-label="Libraries"><div class="pm-section-head"><h2>Libraries</h2><button type="button" data-pm-add-location>+ Add Location</button></div><div class="pm-list" data-pm-locations>${locationsMarkup}</div>${
       location
         ? `<div class="pm-location-actions"><button type="button" data-pm-set-default>Set Default</button><button type="button" data-pm-rename-location>Rename</button><button type="button" data-pm-remove-location>Remove</button></div>`
         : ''
-    }</section>${foldersSection}<section class="pm-section" aria-label="Recent"><div class="pm-section-head"><h2>Recent</h2></div><div class="pm-list" data-pm-recent>${recentMarkup}</div></section>${recoverySection}${updateSection}<div class="pm-sidebar-footer" data-pm-association-footer>${association}</div>`;
+    }</section>${foldersSection}${cloudSection}<section class="pm-section" aria-label="Recent"><div class="pm-section-head"><h2>Recent</h2></div><div class="pm-list" data-pm-recent>${recentMarkup}</div></section>${recoverySection}${updateSection}<div class="pm-sidebar-footer" data-pm-association-footer>${association}</div>`;
   }
 
   function renderToolbar() {
@@ -487,6 +520,14 @@ export function createProjectManager({
     clearStatus();
     try {
       const next = await library.getState();
+      if (cloud) {
+        try {
+          const current = await cloud.getState();
+          if (request === refreshRequest) cloudState = current;
+        } catch (error) {
+          if (cloudState?.available) setStatus(errorMessage(error), true);
+        }
+      }
       if (request !== refreshRequest) return;
       state = normalizeState(next);
       stateLoaded = true;
@@ -865,11 +906,47 @@ export function createProjectManager({
     }
   }
 
+  async function cloudAction(action) {
+    if (cloudBusy || !cloud) return;
+    cloudBusy = true;
+    clearStatus();
+    renderSidebar();
+    try {
+      await action();
+      cloudState = await cloud.getState();
+    } catch (error) {
+      setStatus(errorMessage(error), true);
+    } finally {
+      cloudBusy = false;
+      renderSidebar();
+    }
+  }
   const onClick = (event) => {
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
     if (target.closest('[data-pm-dialog]')) return;
     const direct = (selector) => target.closest(selector);
+    if (direct('[data-pm-cloud-import]')) {
+      void cloudAction(cloud.importClient);
+      return;
+    }
+    if (direct('[data-pm-cloud-connect]')) {
+      void cloudAction(cloud.connect);
+      return;
+    }
+    if (direct('[data-pm-cloud-disconnect]')) {
+      void cloudAction(cloud.disconnect);
+      return;
+    }
+    if (direct('[data-pm-cloud-open]')) {
+      void cloudAction(cloud.openPicker);
+      return;
+    }
+    const cloudRecent = direct('[data-pm-cloud-recent]');
+    if (cloudRecent) {
+      void cloudAction(() => cloud.openRecent(cloudRecent.dataset.pmCloudRecent));
+      return;
+    }
     if (direct('[data-pm-add-location]')) {
       void addLocation();
       return;
