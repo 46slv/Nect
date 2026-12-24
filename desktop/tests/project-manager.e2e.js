@@ -107,6 +107,15 @@ async function installTauriMock(page, initial) {
       finishCloseCalls: 0,
       callbacks: new Map(),
       nextCallback: 0,
+      cloudEnabled: !!initial.cloudEnabled,
+      cloudConfigured: false,
+      cloudConnected: false,
+      cloudFiles: new Map([
+        ['file-fixture', { name: 'Cloud.nect', contents: initial.files[0]?.contents, version: 1 }],
+      ]),
+      cloudRecent: [],
+      cloudTokens: new Map(),
+      cloudOffline: false,
     };
     window.__mock = mock;
     const tick = () => {
@@ -164,6 +173,17 @@ async function installTauriMock(page, initial) {
       mock.tokens.set(token, { path, contents });
       return token;
     };
+    const cloudBind = (id) => {
+      const file = mock.cloudFiles.get(id);
+      if (!file) throw Error('Cloud file unavailable');
+      const token = 'drive:' + ++mock.nextToken;
+      mock.cloudTokens.set(token, { id, version: file.version });
+      mock.cloudRecent = [
+        { id, name: file.name },
+        ...mock.cloudRecent.filter((item) => item.id !== id),
+      ];
+      return [token, 'Google Drive / ' + file.name, file.contents];
+    };
     window.__TAURI_INTERNALS__ = {
       transformCallback: (handler) => {
         const id = ++mock.nextCallback;
@@ -208,6 +228,51 @@ async function installTauriMock(page, initial) {
             mock.eventHandlers.set(args.event, args.handler);
             return mock.nextCallback;
           case 'plugin:event|unlisten':
+            return null;
+          case 'drive_get_state':
+            return {
+              available: mock.cloudEnabled,
+              configured: mock.cloudConfigured,
+              connected: mock.cloudConnected,
+              accountLabel: 'Fixture',
+              recentFiles: mock.cloudRecent,
+            };
+          case 'drive_import_client':
+            mock.cloudConfigured = true;
+            return true;
+          case 'drive_connect':
+            mock.cloudConnected = true;
+            return {};
+          case 'drive_disconnect':
+            mock.cloudConnected = false;
+            mock.cloudRecent = [];
+            mock.cloudTokens.clear();
+            return {};
+          case 'drive_open_picker':
+            return cloudBind('file-fixture');
+          case 'drive_open_recent':
+            return cloudBind(args.id);
+          case 'drive_save':
+            if (mock.cloudOffline) throw Error('Google Drive connection failed');
+            {
+              const b = mock.cloudTokens.get(args.token);
+              const file = mock.cloudFiles.get(b.id);
+              if (b.version !== file.version) throw Error('Drive conflict: cloud copy changed');
+              file.contents = args.contents;
+              b.version = ++file.version;
+              return [args.token, 'Google Drive / ' + file.name, args.operation];
+            }
+          case 'drive_save_as':
+            if (mock.cloudOffline) throw Error('Google Drive connection failed');
+            {
+              const id = 'file-new-' + ++mock.nextToken;
+              const name = args.name.endsWith('.nect') ? args.name : args.name + '.nect';
+              mock.cloudFiles.set(id, { name, contents: args.contents, version: 1 });
+              const [token, path] = cloudBind(id);
+              return [token, path, args.operation];
+            }
+          case 'drive_release':
+            mock.cloudTokens.delete(args.token);
             return null;
           case 'get_project_library_state':
             return {
@@ -459,6 +524,7 @@ let baseURL = process.env.BASE_URL;
 let page1 = null;
 let page2 = null;
 let page3 = null;
+let page4 = null;
 const errors = [];
 try {
   if (!baseURL) {
@@ -1032,11 +1098,119 @@ try {
     1,
   );
 
+  // Direct cloud path uses exactly the same UI, lifecycle and guarded IPC contract.
+  page4 = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+  track(page4);
+  page4.setDefaultTimeout(20000);
+  await page4.route(/\\.(?:ttf|otf|ttc|otc|woff2?)(?:\\?|$)/i, (route) => route.abort());
+  await installTauriMock(page4, {
+    ...initialConfig(),
+    cloudEnabled: true,
+    locations: [localLocation, driveLocation],
+    defaultLocationId: localLocation.id,
+  });
+  await page4.goto(baseURL);
+  await page4.locator('[data-pm-cloud-import]').click();
+  await page4.locator('[data-pm-cloud-connect]').click();
+  await page4.locator('[data-pm-cloud-open]').click();
+  await page4.locator('#app:not([hidden]) .canvas-stage').waitFor();
+  assert.match(await page4.evaluate(() => window.nect.fileState.binding.token), /^drive:/);
+  const originalToken = await page4.evaluate(() => window.nect.fileState.binding.token);
+  const changeWidth = (value) =>
+    page4.evaluate(
+      (value) =>
+        window.nect.dispatch({
+          ...window.nect.commandState,
+          type: 'set-document-settings',
+          payload: { key: 'width', value },
+        }),
+      value,
+    );
+  await changeWidth(789);
+  await page4.keyboard.press('Control+s');
+  await page4.waitForFunction(() => !window.nect.fileState.dirty);
+  assert.equal((await calls(page4, 'drive_save')).at(-1).args.token, originalToken);
+  assert.equal(
+    await page4.evaluate(() =>
+      window.__mock.cloudFiles.get('file-fixture').contents.includes('"width":789'),
+    ),
+    true,
+  );
+  assert.equal((await calls(page4, 'save_project')).length, 0);
+  assert.equal((await calls(page4, 'save_project_thumbnail')).length, 0);
+  await page4.locator('[data-action="project-manager"]').click();
+  await page4.locator('[data-pm-cloud-recent="file-fixture"]').click();
+  await page4.locator('#app:not([hidden]) .canvas-stage').waitFor();
+  assert.equal(await page4.evaluate(() => window.nect.document.width), 789);
+  await changeWidth(790);
+  await page4.evaluate(() => window.__mock.cloudFiles.get('file-fixture').version++);
+  await page4.keyboard.press('Control+s');
+  await page4.waitForFunction(
+    () => window.__mock.calls.filter((c) => c.command === 'drive_save').length === 2,
+  );
+  assert.equal(await page4.evaluate(() => window.nect.fileState.dirty), true);
+  assert.equal(
+    await page4.evaluate(() =>
+      window.__mock.cloudFiles.get('file-fixture').contents.includes('"width":789'),
+    ),
+    true,
+  );
+  await page4.locator('[data-action="save-drive-as"]').click();
+  const cloudDialog = page4.locator('dialog[open]');
+  await cloudDialog.locator('input[name=name]').fill('Cloud Copy');
+  await cloudDialog.locator('button[value=save]').click();
+  await page4.waitForFunction(
+    () =>
+      !window.nect.fileState.dirty &&
+      window.nect.fileState.binding.path === 'Google Drive / Cloud Copy.nect',
+  );
+  assert.equal(
+    await page4.evaluate(() =>
+      [...window.__mock.cloudFiles.values()].some(
+        (f) => f.name === 'Cloud Copy.nect' && f.contents.includes('"width":790'),
+      ),
+    ),
+    true,
+  );
+  await changeWidth(791);
+  await page4.evaluate(() => (window.__mock.cloudOffline = true));
+  await page4.keyboard.press('Control+s');
+  await page4.waitForFunction(
+    () => window.__mock.calls.filter((c) => c.command === 'drive_save').length === 3,
+  );
+  assert.equal(await page4.evaluate(() => window.nect.fileState.dirty), true);
+  assert.equal(await page4.evaluate(() => window.nect.document.width), 791);
+  await page4.evaluate(() => (window.__mock.cloudOffline = false));
+  await page4.keyboard.press('Control+s');
+  await page4.waitForFunction(() => !window.nect.fileState.dirty);
+  await page4.locator('[data-action="project-manager"]').click();
+  await page4.locator('[data-pm-new]').click();
+  const cloudNew = page4.locator('.new-project-dialog[open]');
+  await cloudNew.locator('[name=locationId]').selectOption('__nect_drive_direct');
+  await cloudNew.locator('[name=projectName]').fill('Cloud New');
+  await cloudNew.locator('button[type=submit]').click();
+  await page4.waitForFunction(
+    () =>
+      window.nect.fileState.binding?.path === 'Google Drive / Cloud New.nect' &&
+      !window.nect.fileState.dirty,
+  );
+  await page4.locator('[data-action="project-manager"]').click();
+  await page4.locator('[data-pm-cloud-disconnect]').click();
+  await page4.locator('[data-pm-cloud-connect]').waitFor();
+  assert.equal(await page4.locator('[data-pm-cloud-recent]').count(), 0);
+  assert.equal(
+    await page4.locator('[data-pm-location="loc-drive"] [data-badge="google-drive"]').count(),
+    1,
+  );
+  console.log(
+    'PASS direct Google Drive (native IPC mock): setup, connect, Picker open, same-ID save, recent reopen, conflict, copy, offline dirty retention and retry, New cloud, disconnect and H: library retained.',
+  );
   assert.deepEqual(errors, []);
   console.log(
     'PASS project manager: manager startup, libraries/badges/folders, Illustrator new-project A4 mm & orientation, library create/save/Ctrl+S/thumbnail, grid/list/search/menus, double-click reopen, nect://open-file, .nect association, CLI startup, standard Documents default library first-run/restore and manager close.',
   );
 } finally {
+  await page4?.close().catch(() => {});
   await page3?.close().catch(() => {});
   await page2?.close().catch(() => {});
   await page1?.close().catch(() => {});

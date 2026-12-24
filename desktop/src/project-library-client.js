@@ -7,6 +7,7 @@ import * as storage from './storage.js';
 export const projectLibraryDesktop = storage.desktop === true;
 
 export const projectLibrary = Object.freeze({
+  cloud: storage.driveCloud,
   getState: () => storage.getProjectLibraryState(),
   ensureDefaultLocation: () => storage.ensureDefaultProjectLocation(),
   pickAndAddLocation: () => storage.pickAndAddProjectLocation(),

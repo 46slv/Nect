@@ -5986,3 +5986,17 @@ button.active,
   border-left: 3px solid #ff9d5c;
   box-shadow: 0 2px 8px rgba(15, 35, 48, 0.38);
 }
+
+.drive-save-dialog .drive-folder-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.drive-save-dialog input[type='checkbox'] {
+  width: auto;
+}
+.drive-save-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

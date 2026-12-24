@@ -75,7 +75,7 @@ export class DocumentLifecycle {
     });
     return this.releasing;
   }
-  async save(saveAs = false) {
+  async save(saveAs = false, destination = undefined) {
     if (this.saving) return false;
     if (this.hasPendingEdits()) throw Error('Finish or cancel the active edit before saving.');
     const contents = this.observe(),
@@ -88,6 +88,7 @@ export class DocumentLifecycle {
         contents,
         binding: saveAs ? null : this.binding,
         operation,
+        ...(destination ? { destination } : {}),
       });
       if (!result) {
         await this.flushReleases();

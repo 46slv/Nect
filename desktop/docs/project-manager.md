@@ -76,7 +76,7 @@ Google Drive for Desktop mounts (`H:\`, `My Drive`, `マイドライブ`, `共�
 
 ## Constraints and non-goals
 
-- No cloud/Drive API, sync, account, upload or collaboration features. Google Drive is a normal filesystem mount with tolerant path handling.
+- Direct cloud storage is a separate opt-in integration, documented in [Google Drive direct](google-drive-direct.md). The existing filesystem-mounted Google Drive library remains unchanged. No background sync engine or collaboration feature.
 - No machine-wide or administrator file-association changes; no changes to repository/account policy.
 - Removing a library location never deletes its project files. Deleting a project is an explicit, confirmed per-file action and refuses open bindings.
 - No automatic re-creation of the standard Documents library after an explicit removal; restore only through **Use Default Folder**.
